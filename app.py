@@ -507,6 +507,69 @@ def admin_required(fn):
 # GENERAL DATABASE HELPERS
 # ============================================================
 
+def run_persistent_continuity_scan(con):
+    """
+    Persistent Background Continuity & Auto-Attachment Scanner:
+    Scans for any active allocation OR recent completed allocation (<15 mins ago)
+    where available/unassigned jobs exist for the same student (mat_no) in ANY open session table.
+    Automatically links & attaches new jobs to that user's active table row, inheriting Station IP!
+    """
+    try:
+        fifteen_mins_ago = (datetime.now() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+
+        active_students = con.execute("""
+            SELECT DISTINCT a.user_id, j.mat_no, a.ip_address, a.timer_started_at
+            FROM allocations a
+            JOIN jobs j ON j.id = a.job_id
+            WHERE a.status IN ('allocated', 'shown', 'started')
+               OR (a.status = 'finished' AND a.finished_at >= ?)
+            ORDER BY a.id DESC
+        """, (fifteen_mins_ago,)).fetchall()
+
+        linked_count = 0
+        now_epoch = int(time.time())
+        now_str = now()
+
+        for s in active_students:
+            user_id = s["user_id"]
+            mat_no = s["mat_no"]
+            ip_val = s["ip_address"] or ''
+            timer_start = s["timer_started_at"] or str(now_epoch)
+
+            unassigned_jobs = con.execute("""
+                SELECT j.id FROM jobs j
+                JOIN work_sessions ws ON ws.id = j.session_id
+                WHERE j.mat_no = ? AND ws.is_open = 1 AND j.status = 'available'
+                  AND j.id NOT IN (SELECT job_id FROM allocations WHERE status != 'reported')
+            """, (mat_no,)).fetchall()
+
+            if unassigned_jobs:
+                con.execute("""
+                    UPDATE allocations SET status='started', finished_at=NULL
+                    WHERE user_id=? AND status='finished' AND job_id IN (
+                        SELECT id FROM jobs WHERE mat_no=?
+                    )
+                """, (user_id, mat_no))
+                con.execute("""
+                    UPDATE jobs SET status='assigned' WHERE mat_no=? AND status='finished'
+                """, (mat_no,))
+
+                for uj in unassigned_jobs:
+                    con.execute("""
+                        INSERT INTO allocations(job_id, user_id, status, ip_address, created_at, shown_at, started_at, timer_started_at, is_new_upload, manual)
+                        VALUES(?, ?, 'started', ?, ?, ?, ?, ?, 1, 1)
+                    """, (uj["id"], user_id, ip_val, now_str, now_str, now_str, timer_start))
+                    con.execute("UPDATE jobs SET status='assigned' WHERE id=?", (uj["id"],))
+                    linked_count += 1
+
+        if linked_count > 0:
+            con.commit()
+        return linked_count
+    except Exception as e:
+        print("Persistent continuity scan error:", e)
+        return 0
+
+
 def get_session_by_id(con, session_id):
     return con.execute(
         "SELECT * FROM work_sessions WHERE id=?", (session_id,)
@@ -1291,6 +1354,7 @@ def dashboard():
         return redirect(url_for("admin_dashboard"))
 
     con = get_db()
+    run_persistent_continuity_scan(con)
     allocations = user_allocation_rows(con, user["id"])
     completed_allocations_raw = user_completed_allocation_rows(con, user["id"])
     completed_allocations = []
@@ -1818,6 +1882,8 @@ def open_session(sid):
     """, (now(), sid))
     con.execute("UPDATE work_sessions SET is_current=1 WHERE id=?", (sid,))
     con.commit()
+
+    run_persistent_continuity_scan(con)
 
     audit(admin["id"], "OPEN_SESSION", target["name"])
     notify_admin(f"{target['name']} session opened by {admin['username']}.")
