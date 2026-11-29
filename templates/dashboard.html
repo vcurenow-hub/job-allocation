@@ -151,7 +151,11 @@
                                             {% if a.student_name %}<div><strong>Student Name:</strong> {{ a.student_name }}</div>{% endif %}
                                             {% if a.department %}<div><strong>Department:</strong> {{ a.department }}</div>{% endif %}
                                         </div>
-                                        {% if a.multi_count and a.multi_count > 1 %}
+                                        {% if a.is_new_upload %}
+                                            <div class="alert alert-warning p-2 mt-2 mb-0 small fw-bold border-warning shadow-sm">
+                                                <i class="bi bi-clock-history text-danger me-1"></i> ⚡ ACTIVE CONTINUITY ATTACHMENT: New course uploaded for active student! Process on the same computer station.
+                                            </div>
+                                        {% elif a.multi_count and a.multi_count > 1 %}
                                             <div class="alert alert-warning p-2 mt-2 mb-0 small fw-bold border-warning">
                                                 <i class="bi bi-laptop me-1"></i> 💻 MULTI-COURSE STUDENT (SAME COMPUTER): Student has {{ a.multi_count }} courses in this session: <span class="badge bg-dark ms-1">{{ a.all_student_courses }}</span>. Mark all courses on the same computer station!
                                             </div>
@@ -429,10 +433,16 @@ document.addEventListener('DOMContentLoaded', function () {
     const totalSeconds = 2700; // 45 minutes = 2700 seconds
     const warningSeconds = 300; // 5 minutes remaining (300 seconds) - turns red
 
+    const serverNowEpoch = parseInt("{{ server_now_epoch }}", 10);
+    const clientNowEpoch = Math.floor(Date.now() / 1000);
+    const clockOffset = isNaN(serverNowEpoch) ? 0 : (clientNowEpoch - serverNowEpoch);
+
     function updateTimers() {
         const slidingBanner = document.getElementById('slidingTimeExpiredBanner');
         const bannerDetails = document.getElementById('slidingBannerDetails');
         let expiredJobsList = [];
+
+        const calibratedNow = Math.floor(Date.now() / 1000) - clockOffset;
 
         document.querySelectorAll('.timer-container').forEach(container => {
             const startStr = container.dataset.timerStart;
@@ -443,22 +453,15 @@ document.addEventListener('DOMContentLoaded', function () {
 
             if (!startStr || isSubmitted) return;
 
-            let startTime;
-            if (!isNaN(startStr) && startStr.length >= 9) {
-                startTime = parseInt(startStr, 10);
-            } else {
-                startTime = Math.floor(new Date(startStr.replace(/-/g, '/')).getTime() / 1000);
-            }
-
-            if (isNaN(startTime)) return;
+            let startEpoch = parseInt(startStr, 10);
+            if (isNaN(startEpoch)) return;
 
             const countdownText = container.querySelector('.countdown-text');
             const timerDisplay = container.querySelector('.timer-display');
             const submitSection = container.querySelector('.submit-section');
 
-            const nowSecs = Math.floor(Date.now() / 1000);
-            const elapsedSecs = nowSecs - startTime;
-            const remainingSecs = totalSeconds - elapsedSecs;
+            const elapsedSecs = Math.max(0, calibratedNow - startEpoch);
+            const remainingSecs = Math.max(0, totalSeconds - elapsedSecs);
 
             if (remainingSecs <= 0) {
                 // 45-Min Timer Expired and NOT submitted yet!

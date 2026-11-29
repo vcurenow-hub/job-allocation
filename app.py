@@ -13,7 +13,7 @@ from functools import wraps
 
 from flask import (
     Flask, request, redirect, url_for, session,
-    flash, render_template, abort, g, Response, make_response
+    flash, render_template, abort, g, Response, make_response, jsonify
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -297,6 +297,7 @@ def init_db():
         ("submitted_at", "TEXT"),
         ("done_btn_unlock_at", "TEXT"),
         ("done_btn_override", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_new_upload", "INTEGER NOT NULL DEFAULT 0"),
     ]:
         try:
             con.execute(f"ALTER TABLE allocations ADD COLUMN {col} {col_def}")
@@ -333,6 +334,28 @@ def init_db():
                 SELECT job_id FROM allocations WHERE status IN ('allocated', 'shown', 'started', 'finished', 'scored')
             )
         """)
+        legacy_rows = con.execute("""
+            SELECT id, timer_started_at FROM allocations
+            WHERE timer_started_at IS NOT NULL AND timer_started_at LIKE '%-%'
+        """).fetchall()
+        for r in legacy_rows:
+            try:
+                dt = datetime.strptime(r["timer_started_at"], "%Y-%m-%d %H:%M:%S")
+                epoch_val = str(int(dt.timestamp()))
+                con.execute("UPDATE allocations SET timer_started_at=? WHERE id=?", (epoch_val, r["id"]))
+            except ValueError:
+                pass
+        legacy_done_rows = con.execute("""
+            SELECT id, done_btn_unlock_at FROM allocations
+            WHERE done_btn_unlock_at IS NOT NULL AND done_btn_unlock_at LIKE '%-%'
+        """).fetchall()
+        for r in legacy_done_rows:
+            try:
+                dt = datetime.strptime(r["done_btn_unlock_at"], "%Y-%m-%d %H:%M:%S")
+                epoch_val = str(int(dt.timestamp()))
+                con.execute("UPDATE allocations SET done_btn_unlock_at=? WHERE id=?", (epoch_val, r["id"]))
+            except ValueError:
+                pass
         con.commit()
     except Exception:
         pass
@@ -427,6 +450,7 @@ def inject_globals():
         "csrf_token": csrf_token,
         "current_user": current_user,
         "current_year": datetime.now().year,
+        "server_now_epoch": int(time.time()),
         "get_notification_action": get_notification_action,
         "is_global_allocation_paused": is_global_allocation_paused,
     }
@@ -541,8 +565,8 @@ def create_allocation(con, job_id, user_id, manual=False,
         con.execute("UPDATE jobs SET status='assigned' WHERE id=?", (job_id,))
         raise ValueError("This job has already been allocated.")
 
-    default_unlock_dt = datetime.now() + timedelta(minutes=15)
-    done_unlock_str = default_unlock_dt.strftime("%Y-%m-%d %H:%M:%S")
+    default_unlock_epoch = int(time.time()) + 900
+    done_unlock_str = str(default_unlock_epoch)
 
     con.execute("""
         INSERT INTO allocations(
@@ -575,7 +599,7 @@ def allocate_jobs_to_user(con, session_id, user_id, requested_count, manual=Fals
     while total_units_allocated < requested_count:
         mat_no = None
 
-        # 1. First Priority: Check if user already owns any students with remaining unallocated courses in this session
+        # 1. First Priority: Check if user already owns any students with remaining unallocated courses in THIS session
         own_mat_job = con.execute("""
             SELECT j.mat_no FROM jobs j
             JOIN work_sessions s ON s.id = j.session_id
@@ -765,6 +789,7 @@ def user_allocation_rows(con, user_id):
             MAX(a.timer_started_at) AS timer_started_at,
             MAX(a.done_btn_unlock_at) AS done_btn_unlock_at,
             MAX(a.done_btn_override) AS done_btn_override,
+            MAX(a.is_new_upload) AS is_new_upload,
             MAX(a.created_at) AS created_at,
             MAX(a.started_at) AS started_at,
             MAX(a.finished_at) AS finished_at
@@ -1310,10 +1335,10 @@ def allocate_jobs_mixed_sessions(con, user_id, requested_count, manual=False, ad
                       AND j.id NOT IN (SELECT job_id FROM allocations WHERE status != 'reported')
                       AND j.mat_no NOT IN (
                           SELECT j2.mat_no FROM allocations a2 JOIN jobs j2 ON j2.id = a2.job_id
-                          WHERE j2.session_id = ? AND a2.user_id != ? AND a2.status != 'reported'
+                          WHERE a2.user_id != ? AND a2.status != 'reported'
                       )
                     GROUP BY j.mat_no HAVING COUNT(*) = 1
-                """, (s["id"], s["id"], user_id)).fetchall())
+                """, (s["id"], user_id)).fetchall())
             else:
                 cnt = con.execute("""
                     SELECT COUNT(DISTINCT j.mat_no) AS n FROM jobs j
@@ -1321,9 +1346,9 @@ def allocate_jobs_mixed_sessions(con, user_id, requested_count, manual=False, ad
                       AND j.id NOT IN (SELECT job_id FROM allocations WHERE status != 'reported')
                       AND j.mat_no NOT IN (
                           SELECT j2.mat_no FROM allocations a2 JOIN jobs j2 ON j2.id = a2.job_id
-                          WHERE j2.session_id = ? AND a2.user_id != ? AND a2.status != 'reported'
+                          WHERE a2.user_id != ? AND a2.status != 'reported'
                       )
-                """, (s["id"], s["id"], user_id)).fetchone()["n"]
+                """, (s["id"], user_id)).fetchone()["n"]
 
             if cnt > 0:
                 available_sessions.append(s)
@@ -1726,6 +1751,9 @@ def admin_dashboard():
     open_reports_count = con.execute("SELECT COUNT(*) AS n FROM reports WHERE status='open'").fetchone()["n"]
     notifications = con.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT 20").fetchall()
     sessions = con.execute("SELECT * FROM work_sessions ORDER BY sequence").fetchall()
+    approved_users = con.execute("""
+        SELECT id, username, email FROM users WHERE role='user' AND approved=1 AND active=1 ORDER BY username
+    """).fetchall()
 
     session_summary = []
     for s in sessions:
@@ -1741,7 +1769,8 @@ def admin_dashboard():
         open_reports_count=open_reports_count,
         notifications=notifications,
         sessions=sessions,
-        session_summary=session_summary
+        session_summary=session_summary,
+        approved_users=approved_users
     )
 
 
@@ -1901,29 +1930,23 @@ def admin_adjust_global_timer():
                 """)
                 msg = "Timer hold deactivated totally! 'Already Done' button is now instantly clickable without delay for all users."
             else:
-                new_dt = datetime.now() + timedelta(minutes=exact_mins)
-                new_str = new_dt.strftime("%Y-%m-%d %H:%M:%S")
+                new_epoch = int(time.time()) + (exact_mins * 60)
                 con.execute("""
                     UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0
                     WHERE status IN ('allocated', 'shown', 'started')
-                """, (new_str,))
+                """, (str(new_epoch),))
                 msg = f"Global 'Done' button timer set to exactly {exact_mins} minutes from now."
         elif rel_mins_val is not None:
             rel_mins = int(rel_mins_val)
             for a in active_allocs:
-                curr_str = a["done_btn_unlock_at"]
-                if curr_str:
-                    try:
-                        curr_dt = datetime.strptime(curr_str, "%Y-%m-%d %H:%M:%S")
-                    except ValueError:
-                        curr_dt = datetime.now()
+                curr_str = str(a["done_btn_unlock_at"] or "")
+                if curr_str.isdigit():
+                    curr_epoch = int(curr_str)
                 else:
-                    curr_dt = datetime.now()
+                    curr_epoch = int(time.time())
 
-                new_dt = curr_dt + timedelta(minutes=rel_mins)
-                new_str = new_dt.strftime("%Y-%m-%d %H:%M:%S")
-
-                con.execute("UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0 WHERE id=?", (new_str, a["id"]))
+                new_epoch = curr_epoch + (rel_mins * 60)
+                con.execute("UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0 WHERE id=?", (str(new_epoch), a["id"]))
             direction = f"increased by {rel_mins} mins" if rel_mins > 0 else f"reduced by {abs(rel_mins)} mins"
             msg = f"Timers for all active allocations {direction}."
         else:
@@ -1981,25 +2004,19 @@ def admin_adjust_allocation_timer(allocation_id):
                 con.execute("UPDATE allocations SET done_btn_override=1 WHERE id=?", (allocation_id,))
                 msg = f"Timer hold deactivated for allocation #{allocation_id}! Button is now instantly clickable."
             else:
-                new_dt = datetime.now() + timedelta(minutes=exact_mins)
-                new_str = new_dt.strftime("%Y-%m-%d %H:%M:%S")
-                con.execute("UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0 WHERE id=?", (new_str, allocation_id))
+                new_epoch = int(time.time()) + (exact_mins * 60)
+                con.execute("UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0 WHERE id=?", (str(new_epoch), allocation_id))
                 msg = f"Timer for allocation #{allocation_id} set to exactly {exact_mins} minutes."
         elif rel_mins_val is not None:
             rel_mins = int(rel_mins_val)
-            curr_str = alloc["done_btn_unlock_at"]
-            if curr_str:
-                try:
-                    curr_dt = datetime.strptime(curr_str, "%Y-%m-%d %H:%M:%S")
-                except ValueError:
-                    curr_dt = datetime.now()
+            curr_str = str(alloc["done_btn_unlock_at"] or "")
+            if curr_str.isdigit():
+                curr_epoch = int(curr_str)
             else:
-                curr_dt = datetime.now()
+                curr_epoch = int(time.time())
 
-            new_dt = curr_dt + timedelta(minutes=rel_mins)
-            new_str = new_dt.strftime("%Y-%m-%d %H:%M:%S")
-
-            con.execute("UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0 WHERE id=?", (new_str, allocation_id))
+            new_epoch = curr_epoch + (rel_mins * 60)
+            con.execute("UPDATE allocations SET done_btn_unlock_at=?, done_btn_override=0 WHERE id=?", (str(new_epoch), allocation_id))
             direction = f"increased by {rel_mins} mins" if rel_mins > 0 else f"reduced by {abs(rel_mins)} mins"
             msg = f"Timer for allocation #{allocation_id} {direction}."
         else:
@@ -2223,6 +2240,20 @@ def upload_records():
                 allocated_username = r.get("allocated_user", "").strip()
                 station_ip = r.get("station_ip", "").strip()
 
+                fifteen_mins_ago = (datetime.now() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+
+                active_alloc = con.execute("""
+                    SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
+                    WHERE j.mat_no=? AND a.status IN ('allocated', 'shown', 'started')
+                    ORDER BY a.id DESC LIMIT 1
+                """, (r["mat_no"],)).fetchone()
+
+                recent_done_alloc = con.execute("""
+                    SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
+                    WHERE j.mat_no=? AND a.status = 'finished' AND a.finished_at >= ?
+                    ORDER BY a.id DESC LIMIT 1
+                """, (r["mat_no"], fifteen_mins_ago)).fetchone()
+
                 target_user = None
                 if allocated_username and allocated_username.lower() not in ("unassigned", "n/a", "none", ""):
                     target_user = con.execute("""
@@ -2230,6 +2261,25 @@ def upload_records():
                         WHERE (LOWER(username)=? OR LOWER(email)=?) AND role='user' AND approved=1 AND active=1
                         ORDER BY id DESC LIMIT 1
                     """, (allocated_username.lower(), allocated_username.lower())).fetchone()
+                elif active_alloc:
+                    target_user = con.execute("SELECT * FROM users WHERE id=?", (active_alloc["user_id"],)).fetchone()
+                    if not station_ip:
+                        station_ip = active_alloc["ip_address"]
+                elif recent_done_alloc:
+                    target_user = con.execute("SELECT * FROM users WHERE id=?", (recent_done_alloc["user_id"],)).fetchone()
+                    if not station_ip:
+                        station_ip = recent_done_alloc["ip_address"]
+
+                if recent_done_alloc and target_user:
+                    con.execute("""
+                        UPDATE allocations SET status='started'
+                        WHERE user_id=? AND status='finished' AND job_id IN (
+                            SELECT id FROM jobs WHERE mat_no=?
+                        )
+                    """, (target_user["id"], r["mat_no"]))
+                    con.execute("""
+                        UPDATE jobs SET status='assigned' WHERE mat_no=? AND status='finished'
+                    """, (r["mat_no"],))
 
                 if is_done:
                     job_status = 'finished'
@@ -2409,6 +2459,20 @@ def upload_assigned_jobs():
                 station_ip = r.get("station_ip", "").strip()
                 is_done = r.get("status") in ("finished", "scored")
 
+                fifteen_mins_ago = (datetime.now() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+
+                active_alloc = con.execute("""
+                    SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
+                    WHERE j.mat_no=? AND a.status IN ('allocated', 'shown', 'started')
+                    ORDER BY a.id DESC LIMIT 1
+                """, (r["mat_no"],)).fetchone()
+
+                recent_done_alloc = con.execute("""
+                    SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
+                    WHERE j.mat_no=? AND a.status = 'finished' AND a.finished_at >= ?
+                    ORDER BY a.id DESC LIMIT 1
+                """, (r["mat_no"], fifteen_mins_ago)).fetchone()
+
                 target_user = None
                 if allocated_username and allocated_username.lower() not in ("unassigned", "n/a", "none", ""):
                     target_user = con.execute("""
@@ -2416,6 +2480,25 @@ def upload_assigned_jobs():
                         WHERE (LOWER(username)=? OR LOWER(email)=?) AND role='user' AND approved=1 AND active=1
                         ORDER BY id DESC LIMIT 1
                     """, (allocated_username.lower(), allocated_username.lower())).fetchone()
+                elif active_alloc:
+                    target_user = con.execute("SELECT * FROM users WHERE id=?", (active_alloc["user_id"],)).fetchone()
+                    if not station_ip:
+                        station_ip = active_alloc["ip_address"]
+                elif recent_done_alloc:
+                    target_user = con.execute("SELECT * FROM users WHERE id=?", (recent_done_alloc["user_id"],)).fetchone()
+                    if not station_ip:
+                        station_ip = recent_done_alloc["ip_address"]
+
+                if recent_done_alloc and target_user:
+                    con.execute("""
+                        UPDATE allocations SET status='started'
+                        WHERE user_id=? AND status='finished' AND job_id IN (
+                            SELECT id FROM jobs WHERE mat_no=?
+                        )
+                    """, (target_user["id"], r["mat_no"]))
+                    con.execute("""
+                        UPDATE jobs SET status='assigned' WHERE mat_no=? AND status='finished'
+                    """, (r["mat_no"],))
 
                 job_status = 'finished' if is_done else ('assigned' if target_user else 'available')
 
@@ -2564,6 +2647,101 @@ def admin_session_tables():
         })
 
     return render_template("admin/session_tables.html", user=current_user(), session_data=session_data, approved_users=approved_users)
+
+
+@app.route("/admin/api/user/<int:uid>/active-jobs")
+@login_required
+@admin_required
+def api_user_active_jobs(uid):
+    con = get_db()
+    allocs = con.execute("""
+        SELECT a.id AS allocation_id, a.job_id, j.mat_no, j.course_code,
+               s.name AS session_name, j.student_name, a.ip_address, a.status
+        FROM allocations a
+        JOIN jobs j ON j.id = a.job_id
+        JOIN work_sessions s ON s.id = j.session_id
+        WHERE a.user_id = ? AND a.status IN ('allocated', 'shown', 'started')
+        ORDER BY a.id DESC
+    """, (uid,)).fetchall()
+
+    return jsonify([
+        {
+            "allocation_id": row["allocation_id"],
+            "job_id": row["job_id"],
+            "mat_no": row["mat_no"],
+            "course_code": row["course_code"],
+            "session_name": row["session_name"],
+            "student_name": row["student_name"] or "",
+            "ip_address": row["ip_address"] or "N/A",
+            "status": row["status"]
+        } for row in allocs
+    ])
+
+
+@app.route("/admin/bulk-mark-done", methods=["POST"])
+@login_required
+@admin_required
+def admin_bulk_mark_done():
+    con = get_db()
+    try:
+        allocation_ids = request.form.getlist("allocation_ids")
+        if not allocation_ids:
+            flash("Please select at least one job to mark as done.", "warning")
+            return redirect(request.referrer or url_for("admin_dashboard"))
+
+        default_score_val = request.form.get("bulk_score", "100").strip()
+        try:
+            default_score = float(default_score_val)
+        except ValueError:
+            default_score = 100.0
+
+        con.execute("BEGIN IMMEDIATE")
+        placeholders = ",".join(["?"] * len(allocation_ids))
+
+        alloc_rows = con.execute(f"""
+            SELECT a.id, a.job_id, u.username
+            FROM allocations a
+            JOIN users u ON u.id = a.user_id
+            WHERE a.id IN ({placeholders})
+        """, allocation_ids).fetchall()
+
+        if alloc_rows:
+            job_ids = [r["job_id"] for r in alloc_rows]
+            username = alloc_rows[0]["username"]
+            job_placeholders = ",".join(["?"] * len(job_ids))
+
+            for r in alloc_rows:
+                alloc_id = str(r["id"])
+                ind_score_str = request.form.get(f"score_{alloc_id}", "").strip()
+                try:
+                    ind_score = float(ind_score_str) if ind_score_str != "" else default_score
+                except ValueError:
+                    ind_score = default_score
+
+                con.execute("""
+                    UPDATE allocations
+                    SET status='finished', finished_at=?, score=?
+                    WHERE id=?
+                """, (now(), ind_score, alloc_id))
+
+            con.execute(f"""
+                UPDATE jobs
+                SET status='finished'
+                WHERE id IN ({job_placeholders})
+            """, job_ids)
+
+            con.commit()
+            audit(current_user()["id"], "BULK_MARK_DONE", f"Admin bulk marked {len(allocation_ids)} job(s) for user '{username}' as DONE with scores.")
+            flash(f"Successfully marked {len(allocation_ids)} job(s) for user '{username}' as DONE with scores!", "success")
+        else:
+            con.rollback()
+            flash("No valid active allocations were selected.", "warning")
+
+    except Exception as e:
+        con.rollback()
+        flash(f"Error marking jobs as done: {e}", "danger")
+
+    return redirect(request.referrer or url_for("admin_dashboard"))
 
 
 @app.route("/admin/allocation/<int:allocation_id>/release", methods=["POST"])
@@ -2754,6 +2932,14 @@ def admin_clear_session(sid):
             con.execute(f"DELETE FROM reports WHERE job_id IN ({placeholders})", job_ids)
             con.execute(f"DELETE FROM allocations WHERE job_id IN ({placeholders})", job_ids)
             con.execute("DELETE FROM jobs WHERE session_id=?", (sid,))
+
+        remaining_jobs = con.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()["n"]
+        if remaining_jobs == 0:
+            try:
+                con.execute("DELETE FROM sqlite_sequence WHERE name IN ('jobs', 'allocations', 'reports')")
+            except Exception:
+                pass
+
         con.commit()
         audit(current_user()["id"], "CLEAR_SESSION", f"Cleared all jobs in session {target['name']}")
         flash(f"All records in {target['name']} section cleared successfully. You can now re-upload.", "success")
@@ -2774,9 +2960,13 @@ def admin_clear_all_records():
         con.execute("DELETE FROM reports")
         con.execute("DELETE FROM allocations")
         con.execute("DELETE FROM jobs")
+        try:
+            con.execute("DELETE FROM sqlite_sequence WHERE name IN ('jobs', 'allocations', 'reports')")
+        except Exception:
+            pass
         con.commit()
-        audit(current_user()["id"], "CLEAR_ALL_RECORDS", "Deleted all uploaded records and allocations across all sessions.")
-        flash("All uploaded records and allocation history have been completely deleted.", "success")
+        audit(current_user()["id"], "CLEAR_ALL_RECORDS", "Deleted all uploaded records and allocations across all sessions. Autoincrement sequence reset to #1.")
+        flash("All uploaded records, allocations, and ID counters have been completely reset to #1.", "success")
     except Exception as e:
         con.rollback()
         flash(f"Error deleting all records: {e}", "danger")

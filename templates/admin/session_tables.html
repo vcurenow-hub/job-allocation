@@ -65,6 +65,9 @@
                             </div>
                             <div class="d-flex gap-2 flex-wrap">
                                 <!-- Export Session Jobs CSV Dropdown -->
+                                <button type="button" class="btn btn-success btn-sm fw-bold px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#bulkMarkDoneModal">
+                                    <i class="bi bi-check2-all me-1"></i> Bulk Mark User Jobs DONE
+                                </button>
                                 <div class="dropdown d-inline-block">
                                     <button class="btn btn-outline-success btn-sm dropdown-toggle fw-bold px-3 shadow-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                                         <i class="bi bi-file-earmark-spreadsheet me-1"></i> Export {{ s.name }} CSV
@@ -173,34 +176,57 @@
                             </div>
                         </div>
 
-                        <!-- Scrolling Table for this Session -->
-                        <div class="table-responsive" style="max-height: 550px; overflow-y: auto;">
-                            <table class="table table-hover table-custom align-middle mb-0" id="sessionTable-{{ s.id }}">
-                                <thead class="table-light sticky-top">
-                                    <tr>
-                                        <th>#ID</th>
-                                        <th>Matriculation No</th>
-                                        <th>Course Code</th>
-                                        <th>Student / Dept</th>
-                                        <th>Job Status</th>
-                                        <th>Assigned User</th>
-                                        <th>Allocation Status</th>
-                                        <th>Score</th>
-                                        <th class="text-end">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for r in data.rows %}
-                                        {% set row_cls = '' %}
-                                        {% if not r.assigned_user or r.status == 'available' %}
-                                            {% set row_cls = 'table-danger' %}
-                                        {% elif r.allocation_status in ['allocated', 'shown', 'started'] %}
-                                            {% set row_cls = 'table-warning' %}
-                                        {% elif r.allocation_status in ['finished', 'scored'] or r.score is not none %}
-                                            {% set row_cls = 'table-success' %}
-                                        {% endif %}
-                                        <tr class="{{ row_cls }}">
-                                            <td class="fw-bold text-muted">#{{ r.id }}</td>
+                        <!-- Multi-Select Bulk Action Form & Bar -->
+                        <form method="post" action="{{ url_for('admin_bulk_mark_done') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                            <div id="bulkActionBar-{{ s.id }}" class="p-2 mb-3 bg-success-subtle border border-success rounded d-flex justify-content-between align-items-center d-none shadow-sm">
+                                <span class="fw-bold text-success ms-2"><i class="bi bi-check2-square me-1"></i><span class="bulk-count-span">0</span> Job(s) Selected</span>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="small fw-bold text-dark">Mark %:</span>
+                                    <input type="number" name="bulk_score" min="0" max="100" step="0.01" class="form-control form-control-sm fw-bold text-success" style="width: 80px;" value="100">
+                                    <button type="submit" class="btn btn-sm btn-success fw-bold px-3 shadow-sm">
+                                        <i class="bi bi-check-lg me-1"></i> Mark Selected Jobs as DONE
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Scrolling Table for this Session -->
+                            <div class="table-responsive" style="max-height: 550px; overflow-y: auto;">
+                                <table class="table table-hover table-custom align-middle mb-0" id="sessionTable-{{ s.id }}">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width: 40px;">
+                                                <input type="checkbox" class="form-check-input select-all-session-jobs" data-session-id="{{ s.id }}" onchange="toggleSessionAllJobs(this, '{{ s.id }}')">
+                                            </th>
+                                            <th>#ID</th>
+                                            <th>Matriculation No</th>
+                                            <th>Course Code</th>
+                                            <th>Student / Dept</th>
+                                            <th>Job Status</th>
+                                            <th>Assigned User</th>
+                                            <th>Allocation Status</th>
+                                            <th>Score</th>
+                                            <th class="text-end">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for r in data.rows %}
+                                            {% set row_cls = '' %}
+                                            {% if not r.assigned_user or r.status == 'available' %}
+                                                {% set row_cls = 'table-danger' %}
+                                            {% elif r.allocation_status in ['allocated', 'shown', 'started'] %}
+                                                {% set row_cls = 'table-warning' %}
+                                            {% elif r.allocation_status in ['finished', 'scored'] or r.score is not none %}
+                                                {% set row_cls = 'table-success' %}
+                                            {% endif %}
+                                            <tr class="{{ row_cls }}">
+                                                <td>
+                                                    {% if r.allocation_id and r.allocation_status in ['allocated', 'shown', 'started'] %}
+                                                        <input type="checkbox" name="allocation_ids" value="{{ r.allocation_id }}" class="form-check-input session-job-cb-{{ s.id }}" onchange="updateSessionBulkBar('{{ s.id }}')">
+                                                    {% endif %}
+                                                </td>
+                                                <td class="fw-bold text-muted">#{{ r.id }}</td>
                                             <td>
                                                 {% if r.is_priority %}
                                                     <div class="badge bg-warning text-dark fw-bold mb-1"><i class="bi bi-star-fill me-1"></i>PRIORITY</div>
@@ -517,6 +543,7 @@
                                 </tbody>
                             </table>
                         </div>
+                    </form>
                     </div>
 
                     <!-- Add Record Modal for Session {{ s.id }} -->
@@ -640,5 +667,191 @@ document.addEventListener('DOMContentLoaded', function () {
         setInterval(updateAdminTimer, 1000);
     });
 });
+</script>
+
+<!-- Bulk Mark Jobs as Done Modal -->
+<div class="modal fade" id="bulkMarkDoneModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form method="post" action="{{ url_for('admin_bulk_mark_done') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="modal-header bg-success text-white">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-check2-all me-2"></i>Bulk Mark User Jobs as DONE</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body text-start">
+                    <!-- Step 1: User Select -->
+                    <div class="mb-3">
+                        <label class="form-label font-semibold"><i class="bi bi-person-fill text-primary me-1"></i>Select User to Complete Jobs For:</label>
+                        <select id="bulkDoneUserSelect" class="form-select form-select-lg fs-6" required onchange="loadUserActiveJobsForDone(this.value)">
+                            <option value="">Choose approved user...</option>
+                            {% for u in approved_users %}
+                                <option value="{{ u.id }}">{{ u.username }} ({{ u.email }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <!-- Step 2: Global Score & Jobs Selection Container -->
+                    <div id="bulkDoneJobsContainer" class="d-none mt-3">
+                        <div class="row align-items-center mb-3 p-2 bg-success-subtle border border-success rounded">
+                            <div class="col-md-6">
+                                <label class="form-label font-semibold text-success mb-0">
+                                    <i class="bi bi-award-fill me-1"></i> Default Score / Mark % for Selected Jobs:
+                                </label>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text bg-success text-white fw-bold">%</span>
+                                    <input type="number" id="globalBulkScore" name="bulk_score" min="0" max="100" step="0.01" class="form-control fw-bold text-success fs-6" value="100" placeholder="100" oninput="propagateGlobalScore(this.value)" required>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+                            <span class="fw-bold text-dark"><i class="bi bi-list-check text-success me-1"></i>Active Allocated Jobs & Marks:</span>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input" type="checkbox" id="selectAllBulkDoneJobs" onchange="toggleAllBulkDoneCheckboxes(this)">
+                                <label class="form-check-label fw-bold text-primary" for="selectAllBulkDoneJobs">Select / Deselect All</label>
+                            </div>
+                        </div>
+
+                        <div id="bulkDoneJobsList" class="p-2 bg-light border rounded" style="max-height: 320px; overflow-y: auto;">
+                            <!-- Dynamically populated via JS -->
+                        </div>
+                    </div>
+
+                    <div id="bulkDoneLoadingSpinner" class="d-none text-center py-4">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <p class="small text-muted mt-2">Loading active jobs for user...</p>
+                    </div>
+
+                    <div id="bulkDoneNoJobsAlert" class="d-none alert alert-info mt-3">
+                        <i class="bi bi-info-circle me-1"></i> This user currently has <strong>0 active or unattended jobs</strong>.
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="submitBulkDoneBtn" class="btn btn-success fw-bold px-4" disabled>
+                        <i class="bi bi-check-lg me-1"></i> Mark Selected Jobs as DONE
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function loadUserActiveJobsForDone(userId) {
+    const container = document.getElementById('bulkDoneJobsContainer');
+    const jobsList = document.getElementById('bulkDoneJobsList');
+    const spinner = document.getElementById('bulkDoneLoadingSpinner');
+    const noJobsAlert = document.getElementById('bulkDoneNoJobsAlert');
+    const submitBtn = document.getElementById('submitBulkDoneBtn');
+    const selectAllCheck = document.getElementById('selectAllBulkDoneJobs');
+
+    if (!userId) {
+        container.classList.add('d-none');
+        noJobsAlert.classList.add('d-none');
+        spinner.classList.add('d-none');
+        submitBtn.disabled = true;
+        return;
+    }
+
+    container.classList.add('d-none');
+    noJobsAlert.classList.add('d-none');
+    spinner.classList.remove('d-none');
+    submitBtn.disabled = true;
+    if (selectAllCheck) selectAllCheck.checked = false;
+
+    fetch('/admin/api/user/' + userId + '/active-jobs')
+        .then(res => res.json())
+        .then(data => {
+            spinner.classList.add('d-none');
+            if (!data || data.length === 0) {
+                noJobsAlert.classList.remove('d-none');
+            } else {
+                container.classList.remove('d-none');
+                const globalScoreInp = document.getElementById('globalBulkScore');
+                const globalScore = globalScoreInp ? globalScoreInp.value : '100';
+
+                let html = '';
+                data.forEach(job => {
+                    html += `
+                        <div class="p-2 border-bottom bg-white rounded mb-2 shadow-sm">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div class="form-check">
+                                    <input class="form-check-input bulk-done-checkbox" type="checkbox" name="allocation_ids" value="${job.allocation_id}" id="bulkDoneJob${job.allocation_id}" onchange="updateBulkDoneSubmitState()" checked>
+                                    <label class="form-check-label ms-1 text-dark fw-bold" for="bulkDoneJob${job.allocation_id}">
+                                        <span class="font-monospace text-primary">${job.mat_no}</span>
+                                        <span class="badge bg-dark ms-1">${job.course_code}</span>
+                                        <span class="badge bg-secondary ms-1">${job.session_name}</span>
+                                        <span class="badge bg-warning text-dark ms-1">${job.status.toUpperCase()}</span>
+                                    </label>
+                                </div>
+                                <div class="d-flex align-items-center gap-1">
+                                    <span class="small fw-bold text-success me-1">Mark %:</span>
+                                    <input type="number" name="score_${job.allocation_id}" min="0" max="100" step="0.01" class="form-control form-control-sm text-end fw-bold text-success bulk-job-score-input" style="width: 75px;" value="${globalScore}">
+                                </div>
+                            </div>
+                            <div class="small text-muted mt-1 ps-4">
+                                ${job.student_name ? 'Student: <strong>' + job.student_name + '</strong> | ' : ''}
+                                Station IP: <span class="font-monospace text-success fw-bold">${job.ip_address}</span>
+                            </div>
+                        </div>
+                    `;
+                });
+                jobsList.innerHTML = html;
+                if (selectAllCheck) selectAllCheck.checked = true;
+                updateBulkDoneSubmitState();
+            }
+        })
+        .catch(err => {
+            spinner.classList.add('d-none');
+            alert('Error loading user jobs: ' + err);
+        });
+}
+
+function toggleSessionAllJobs(masterCheck, sid) {
+    document.querySelectorAll('.session-job-cb-' + sid).forEach(cb => {
+        cb.checked = masterCheck.checked;
+    });
+    updateSessionBulkBar(sid);
+}
+
+function updateSessionBulkBar(sid) {
+    const checked = document.querySelectorAll('.session-job-cb-' + sid + ':checked');
+    const bar = document.getElementById('bulkActionBar-' + sid);
+    if (!bar) return;
+
+    if (checked.length > 0) {
+        bar.classList.remove('d-none');
+        const countSpan = bar.querySelector('.bulk-count-span');
+        if (countSpan) countSpan.textContent = checked.length;
+    } else {
+        bar.classList.add('d-none');
+    }
+}
+
+function propagateGlobalScore(val) {
+    document.querySelectorAll('.bulk-job-score-input').forEach(inp => {
+        inp.value = val;
+    });
+}
+
+function toggleAllBulkDoneCheckboxes(masterCheck) {
+    document.querySelectorAll('.bulk-done-checkbox').forEach(cb => {
+        cb.checked = masterCheck.checked;
+    });
+    updateBulkDoneSubmitState();
+}
+
+function updateBulkDoneSubmitState() {
+    const checkedCount = document.querySelectorAll('.bulk-done-checkbox:checked').length;
+    const submitBtn = document.getElementById('submitBulkDoneBtn');
+    if (submitBtn) {
+        submitBtn.disabled = (checkedCount === 0);
+        submitBtn.innerHTML = `<i class="bi bi-check-lg me-1"></i> Mark ${checkedCount} Selected Job(s) as DONE`;
+    }
+}
 </script>
 {% endblock %}
