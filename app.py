@@ -1292,7 +1292,21 @@ def dashboard():
 
     con = get_db()
     allocations = user_allocation_rows(con, user["id"])
-    completed_allocations = user_completed_allocation_rows(con, user["id"])
+    completed_allocations_raw = user_completed_allocation_rows(con, user["id"])
+    completed_allocations = []
+    for r in completed_allocations_raw:
+        r_dict = dict(r)
+        finish_str = r_dict.get("finished_at")
+        finish_epoch = 0
+        if finish_str:
+            try:
+                dt = datetime.strptime(finish_str, "%Y-%m-%d %H:%M:%S")
+                finish_epoch = int(dt.timestamp())
+            except ValueError:
+                finish_epoch = int(time.time())
+        r_dict["finished_epoch"] = finish_epoch
+        completed_allocations.append(r_dict)
+
     user_reports = user_report_rows(con, user["id"])
     open_sessions = con.execute("SELECT * FROM work_sessions WHERE is_open=1 ORDER BY sequence").fetchall()
     scored = scored_job_count(con, user["id"])

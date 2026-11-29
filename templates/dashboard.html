@@ -2,6 +2,27 @@
 
 {% block title %}My Dashboard{% endblock %}
 
+{% block head %}
+<style>
+@keyframes slideMarqueeText {
+    0% { transform: translateX(100%); }
+    100% { transform: translateX(-100%); }
+}
+
+.marquee-sliding-text {
+    display: inline-block;
+    white-space: nowrap;
+    animation: slideMarqueeText 18s linear infinite;
+    padding-left: 100%;
+}
+
+.marquee-track:hover .marquee-sliding-text {
+    animation-play-state: paused;
+    cursor: pointer;
+}
+</style>
+{% endblock %}
+
 {% block content %}
 <!-- Compact Slim Top Sliding Alert Ticker Line for Expired Job Submissions -->
 <div id="slidingTimeExpiredBanner" class="sliding-ticker-banner bg-danger text-white py-1 px-3 d-none fixed-top shadow-lg" style="z-index: 1080; border-bottom: 2px solid #ffc107; background-color: #dc3545 !important;">
@@ -152,8 +173,17 @@
                                             {% if a.department %}<div><strong>Department:</strong> {{ a.department }}</div>{% endif %}
                                         </div>
                                         {% if a.is_new_upload %}
-                                            <div class="alert alert-warning p-2 mt-2 mb-0 small fw-bold border-warning shadow-sm">
-                                                <i class="bi bi-clock-history text-danger me-1"></i> ⚡ ACTIVE CONTINUITY ATTACHMENT: New course uploaded for active student! Process on the same computer station.
+                                            <div class="alert alert-warning p-2 mt-2 mb-0 small fw-bold border-warning shadow-sm overflow-hidden" style="position: relative;">
+                                                <div class="d-flex align-items-center">
+                                                    <span class="badge bg-danger text-white fw-bold me-2 px-2 py-1 flex-shrink-0 animate-pulse">
+                                                        <i class="bi bi-megaphone-fill me-1"></i> NEW COURSE ATTACHED
+                                                    </span>
+                                                    <div class="marquee-track overflow-hidden w-100 position-relative" style="height: 22px;">
+                                                        <div class="marquee-sliding-text font-monospace fw-bold text-dark">
+                                                            ⚡ NEW COURSE ADDED: Student <span class="text-primary">{{ a.mat_no }}</span> has a new course (<span class="text-dark bg-light px-1 rounded border">{{ a.course_code }}</span>) in <span class="text-secondary">{{ a.session_name }}</span>. REASON: Student is active on Station <span class="text-success fw-bold">{{ a.ip_address or 'Current Workstation' }}</span>. Must be marked on this SAME computer station for exam continuity!
+                                                        </div>
+                                                    </div>
+                                                </div>
                                             </div>
                                         {% elif a.multi_count and a.multi_count > 1 %}
                                             <div class="alert alert-warning p-2 mt-2 mb-0 small fw-bold border-warning">
@@ -330,7 +360,7 @@
                                         <div class="small text-muted mt-1"><i class="bi bi-clock me-1"></i>Submitted: {{ ca.submitted_at }}</div>
                                     {% else %}
                                         <!-- Completed folder card 15-min hold timer & submission form when timer reaches 00:00 -->
-                                        <div class="timer-container" data-timer-type="completed" data-finished-at="{{ ca.finished_at }}" data-timer-start="{{ ca.timer_started_at }}" data-mat="{{ ca.mat_no }}" data-course="{{ ca.course_code }}" data-ip="{{ ca.ip_address or 'System Workstation' }}" data-submitted="{{ '1' if ca.submitted_at else '0' }}" data-alloc-id="{{ ca.id }}">
+                                        <div class="timer-container" data-timer-type="completed" data-finished-epoch="{{ ca.finished_epoch }}" data-finished-at="{{ ca.finished_at }}" data-timer-start="{{ ca.timer_started_at }}" data-mat="{{ ca.mat_no }}" data-course="{{ ca.course_code }}" data-ip="{{ ca.ip_address or 'System Workstation' }}" data-submitted="{{ '1' if ca.submitted_at else '0' }}" data-alloc-id="{{ ca.id }}">
                                             <div class="alert alert-warning p-2 small mb-2 timer-display shadow-sm">
                                                 <i class="bi bi-clock-history me-1"></i> 15-Min Continuity Hold: <span class="fw-bold countdown-text">Calculating...</span>
                                             </div>
@@ -460,10 +490,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
             if (isCompletedType) {
                 // Completed Folder 15-Minute Hold Countdown Timer (15 mins = 900 secs)
-                if (!finishedAtStr) return;
+                const finishEpochStr = container.dataset.finishedEpoch;
+                const finishStr = container.dataset.finishedAt;
 
-                let finishEpoch = Math.floor(new Date(finishedAtStr.replace(/-/g, '/')).getTime() / 1000);
-                if (isNaN(finishEpoch)) return;
+                let finishEpoch = parseInt(finishEpochStr, 10);
+                if (isNaN(finishEpoch) || finishEpoch <= 0) {
+                    if (finishStr) {
+                        finishEpoch = Math.floor(new Date(finishStr.replace(/-/g, '/')).getTime() / 1000);
+                    }
+                }
+
+                if (isNaN(finishEpoch) || finishEpoch <= 0) return;
 
                 const elapsedSecs = Math.max(0, calibratedNow - finishEpoch);
                 remainingSecs = Math.max(0, 900 - elapsedSecs);
