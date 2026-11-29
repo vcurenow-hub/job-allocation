@@ -329,10 +329,10 @@
                                         <div class="fw-bold text-success fs-6">Score: {{ ca.score if ca.score is not none else '100' }}%</div>
                                         <div class="small text-muted mt-1"><i class="bi bi-clock me-1"></i>Submitted: {{ ca.submitted_at }}</div>
                                     {% else %}
-                                        <!-- Completed folder card timer & submission form when 45-min timer reaches 00:00 -->
-                                        <div class="timer-container" data-timer-start="{{ ca.timer_started_at }}" data-mat="{{ ca.mat_no }}" data-course="{{ ca.course_code }}" data-ip="{{ ca.ip_address or 'System Workstation' }}" data-submitted="{{ '1' if ca.submitted_at else '0' }}" data-alloc-id="{{ ca.id }}">
+                                        <!-- Completed folder card 15-min hold timer & submission form when timer reaches 00:00 -->
+                                        <div class="timer-container" data-timer-type="completed" data-finished-at="{{ ca.finished_at }}" data-timer-start="{{ ca.timer_started_at }}" data-mat="{{ ca.mat_no }}" data-course="{{ ca.course_code }}" data-ip="{{ ca.ip_address or 'System Workstation' }}" data-submitted="{{ '1' if ca.submitted_at else '0' }}" data-alloc-id="{{ ca.id }}">
                                             <div class="alert alert-warning p-2 small mb-2 timer-display shadow-sm">
-                                                <i class="bi bi-clock-history me-1"></i> Time Left: <span class="fw-bold countdown-text">Calculating...</span>
+                                                <i class="bi bi-clock-history me-1"></i> 15-Min Continuity Hold: <span class="fw-bold countdown-text">Calculating...</span>
                                             </div>
                                             <div class="submit-section d-none">
                                                 <form method="post" action="{{ url_for('submit_allocation', allocation_id=ca.id) }}" class="card card-body p-2 border-danger bg-danger-subtle shadow-sm">
@@ -445,23 +445,52 @@ document.addEventListener('DOMContentLoaded', function () {
         const calibratedNow = Math.floor(Date.now() / 1000) - clockOffset;
 
         document.querySelectorAll('.timer-container').forEach(container => {
-            const startStr = container.dataset.timerStart;
+            const isCompletedType = container.dataset.timerType === "completed";
+            const finishedAtStr = container.dataset.finishedAt;
             const matNo = container.dataset.mat;
             const courseCode = container.dataset.course;
             const stationIp = container.dataset.ip;
             const isSubmitted = container.dataset.submitted === "1";
 
+            const countdownText = container.querySelector('.countdown-text');
+            const timerDisplay = container.querySelector('.timer-display');
+            const submitSection = container.querySelector('.submit-section');
+
+            let remainingSecs = 0;
+
+            if (isCompletedType) {
+                // Completed Folder 15-Minute Hold Countdown Timer (15 mins = 900 secs)
+                if (!finishedAtStr) return;
+
+                let finishEpoch = Math.floor(new Date(finishedAtStr.replace(/-/g, '/')).getTime() / 1000);
+                if (isNaN(finishEpoch)) return;
+
+                const elapsedSecs = Math.max(0, calibratedNow - finishEpoch);
+                remainingSecs = Math.max(0, 900 - elapsedSecs);
+
+                if (remainingSecs <= 0) {
+                    if (countdownText) countdownText.textContent = "00:00 (Hold Expired)";
+                    if (timerDisplay) timerDisplay.className = "alert alert-secondary p-2 small mb-2 timer-display shadow-sm";
+                } else {
+                    const mins = Math.floor(remainingSecs / 60);
+                    const secs = remainingSecs % 60;
+                    if (countdownText) {
+                        countdownText.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+                    }
+                    if (timerDisplay) timerDisplay.className = "alert alert-warning p-2 small mb-2 timer-display shadow-sm fw-bold border-warning";
+                }
+                return;
+            }
+
+            // Active 45-Minute Submission Countdown Timer (45 mins = 2700 secs)
+            const startStr = container.dataset.timerStart;
             if (!startStr || isSubmitted) return;
 
             let startEpoch = parseInt(startStr, 10);
             if (isNaN(startEpoch)) return;
 
-            const countdownText = container.querySelector('.countdown-text');
-            const timerDisplay = container.querySelector('.timer-display');
-            const submitSection = container.querySelector('.submit-section');
-
             const elapsedSecs = Math.max(0, calibratedNow - startEpoch);
-            const remainingSecs = Math.max(0, totalSeconds - elapsedSecs);
+            remainingSecs = Math.max(0, totalSeconds - elapsedSecs);
 
             if (remainingSecs <= 0) {
                 // 45-Min Timer Expired and NOT submitted yet!

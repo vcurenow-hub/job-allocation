@@ -717,6 +717,9 @@ def allocate_jobs_to_user(con, session_id, user_id, requested_count, manual=Fals
             total_jobs_allocated += 1
             allocated_in_round += 1
 
+            if requested_count == 1:
+                break
+
         if allocated_in_round > 0:
             total_units_allocated += 1
             if is_multi_course:
@@ -774,7 +777,7 @@ def user_allocation_rows(con, user_id):
             MIN(a.id) AS id,
             a.user_id,
             j.session_id,
-            s.name AS session_name,
+            GROUP_CONCAT(DISTINCT s.name) AS session_name,
             j.mat_no,
             GROUP_CONCAT(DISTINCT j.course_code) AS course_code,
             j.student_name,
@@ -797,7 +800,7 @@ def user_allocation_rows(con, user_id):
         JOIN jobs j ON j.id = a.job_id
         JOIN work_sessions s ON s.id = j.session_id
         WHERE a.user_id = ? AND a.status IN ('allocated', 'shown', 'started')
-        GROUP BY j.session_id, j.mat_no
+        GROUP BY j.mat_no
         ORDER BY MIN(a.id) DESC
     """, (user_id,)).fetchall()
 
