@@ -20,6 +20,29 @@
     animation-play-state: paused;
     cursor: pointer;
 }
+
+@keyframes pulseBlinkRed {
+    0% {
+        background-color: #dc3545;
+        border-color: #dc3545;
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7);
+    }
+    50% {
+        background-color: #ff2a42;
+        border-color: #ff2a42;
+        box-shadow: 0 0 12px 6px rgba(220, 53, 69, 0.9);
+    }
+    100% {
+        background-color: #dc3545;
+        border-color: #dc3545;
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7);
+    }
+}
+
+.blinking-red-btn {
+    animation: pulseBlinkRed 1.2s infinite ease-in-out !important;
+    color: #ffffff !important;
+}
 </style>
 {% endblock %}
 
@@ -359,18 +382,23 @@
                                         <div class="fw-bold text-success fs-6">Score: {{ ca.score if ca.score is not none else '100' }}%</div>
                                         <div class="small text-muted mt-1"><i class="bi bi-clock me-1"></i>Submitted: {{ ca.submitted_at }}</div>
                                     {% else %}
-                                        <!-- Completed folder card 15-min hold timer & submission form when timer reaches 00:00 -->
+                                        <!-- Completed folder card 10-min hold timer & blinking red submission form -->
                                         <div class="timer-container" data-timer-type="completed" data-finished-epoch="{{ ca.finished_epoch }}" data-finished-at="{{ ca.finished_at }}" data-timer-start="{{ ca.timer_started_at }}" data-mat="{{ ca.mat_no }}" data-course="{{ ca.course_code }}" data-ip="{{ ca.ip_address or 'System Workstation' }}" data-submitted="{{ '1' if ca.submitted_at else '0' }}" data-alloc-id="{{ ca.id }}">
                                             <div class="alert alert-warning p-2 small mb-2 timer-display shadow-sm">
-                                                <i class="bi bi-clock-history me-1"></i> 15-Min Continuity Hold: <span class="fw-bold countdown-text">Calculating...</span>
+                                                <i class="bi bi-clock-history me-1"></i> 10-Min Continuity Hold: <span class="fw-bold countdown-text">Calculating...</span>
                                             </div>
-                                            <div class="submit-section d-none">
+                                            <div class="submit-section mt-2">
                                                 <form method="post" action="{{ url_for('submit_allocation', allocation_id=ca.id) }}" class="card card-body p-2 border-danger bg-danger-subtle shadow-sm">
                                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                    <label class="form-label small fw-bold text-danger mb-1"><i class="bi bi-alarm-fill me-1"></i>Time Expired - Click to Submit & Stop Alert:</label>
-                                                    <div class="d-flex gap-1 align-items-center">
-                                                        <input type="number" name="score" min="0" max="100" step="0.01" class="form-control form-control-sm" placeholder="Score %" value="100" required>
-                                                        <button class="btn btn-sm btn-danger fw-bold px-3">
+                                                    <label class="form-label small fw-bold text-danger mb-1">
+                                                        <i class="bi bi-alarm-fill me-1"></i> Confirm Completed Job Submission:
+                                                    </label>
+                                                    <div class="d-flex gap-2 align-items-center">
+                                                        <div class="input-group input-group-sm">
+                                                            <span class="input-group-text bg-danger text-white fw-bold">%</span>
+                                                            <input type="number" name="score" min="0" max="100" step="0.01" class="form-control form-control-sm fw-bold text-danger" placeholder="Score %" value="100" required>
+                                                        </div>
+                                                        <button class="btn btn-sm btn-danger fw-bold px-3 text-nowrap shadow-sm blinking-red-btn">
                                                             <i class="bi bi-send-check me-1"></i> I HAVE SUBMITTED
                                                         </button>
                                                     </div>
@@ -503,7 +531,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (isNaN(finishEpoch) || finishEpoch <= 0) return;
 
                 const elapsedSecs = Math.max(0, calibratedNow - finishEpoch);
-                remainingSecs = Math.max(0, 900 - elapsedSecs);
+                remainingSecs = Math.max(0, 600 - elapsedSecs);
 
                 if (remainingSecs <= 0) {
                     if (countdownText) countdownText.textContent = "00:00 (Hold Expired)";

@@ -510,12 +510,12 @@ def admin_required(fn):
 def run_persistent_continuity_scan(con):
     """
     Persistent Background Continuity & Auto-Attachment Scanner:
-    Scans for any active allocation OR recent completed allocation (<15 mins ago)
+    Scans for any active allocation OR recent completed allocation (<10 mins ago)
     where available/unassigned jobs exist for the same student (mat_no) in ANY open session table.
     Automatically links & attaches new jobs to that user's active table row, inheriting Station IP!
     """
     try:
-        fifteen_mins_ago = (datetime.now() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+        ten_mins_ago = (datetime.now() - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
 
         active_students = con.execute("""
             SELECT DISTINCT a.user_id, j.mat_no, a.ip_address, a.timer_started_at
@@ -524,7 +524,7 @@ def run_persistent_continuity_scan(con):
             WHERE a.status IN ('allocated', 'shown', 'started')
                OR (a.status = 'finished' AND a.finished_at >= ?)
             ORDER BY a.id DESC
-        """, (fifteen_mins_ago,)).fetchall()
+        """, (ten_mins_ago,)).fetchall()
 
         linked_count = 0
         now_epoch = int(time.time())
@@ -2323,7 +2323,7 @@ def upload_records():
                 allocated_username = r.get("allocated_user", "").strip()
                 station_ip = r.get("station_ip", "").strip()
 
-                fifteen_mins_ago = (datetime.now() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+                ten_mins_ago = (datetime.now() - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
 
                 active_alloc = con.execute("""
                     SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
@@ -2335,7 +2335,7 @@ def upload_records():
                     SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
                     WHERE j.mat_no=? AND a.status = 'finished' AND a.finished_at >= ?
                     ORDER BY a.id DESC LIMIT 1
-                """, (r["mat_no"], fifteen_mins_ago)).fetchone()
+                """, (r["mat_no"], ten_mins_ago)).fetchone()
 
                 target_user = None
                 if allocated_username and allocated_username.lower() not in ("unassigned", "n/a", "none", ""):
@@ -2542,7 +2542,7 @@ def upload_assigned_jobs():
                 station_ip = r.get("station_ip", "").strip()
                 is_done = r.get("status") in ("finished", "scored")
 
-                fifteen_mins_ago = (datetime.now() - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+                ten_mins_ago = (datetime.now() - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
 
                 active_alloc = con.execute("""
                     SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
@@ -2554,7 +2554,7 @@ def upload_assigned_jobs():
                     SELECT a.*, j.session_id FROM allocations a JOIN jobs j ON j.id = a.job_id
                     WHERE j.mat_no=? AND a.status = 'finished' AND a.finished_at >= ?
                     ORDER BY a.id DESC LIMIT 1
-                """, (r["mat_no"], fifteen_mins_ago)).fetchone()
+                """, (r["mat_no"], ten_mins_ago)).fetchone()
 
                 target_user = None
                 if allocated_username and allocated_username.lower() not in ("unassigned", "n/a", "none", ""):
