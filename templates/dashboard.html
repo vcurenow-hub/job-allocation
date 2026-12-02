@@ -4,21 +4,31 @@
 
 {% block head %}
 <style>
-@keyframes slideMarqueeText {
-    0% { transform: translateX(100%); }
-    100% { transform: translateX(-100%); }
+@keyframes colorBlinkPulse {
+    0% {
+        background-color: #fff3cd;
+        border-color: #ffc107;
+        box-shadow: 0 0 8px rgba(255, 193, 7, 0.6);
+    }
+    33% {
+        background-color: #f8d7da;
+        border-color: #dc3545;
+        box-shadow: 0 0 12px rgba(220, 53, 69, 0.8);
+    }
+    66% {
+        background-color: #ffe69c;
+        border-color: #fd7e14;
+        box-shadow: 0 0 10px rgba(253, 126, 20, 0.7);
+    }
+    100% {
+        background-color: #fff3cd;
+        border-color: #ffc107;
+        box-shadow: 0 0 8px rgba(255, 193, 7, 0.6);
+    }
 }
 
-.marquee-sliding-text {
-    display: inline-block;
-    white-space: nowrap;
-    animation: slideMarqueeText 45s linear infinite;
-    padding-left: 100%;
-}
-
-.marquee-track:hover .marquee-sliding-text {
-    animation-play-state: paused;
-    cursor: pointer;
+.blinking-color-banner {
+    animation: colorBlinkPulse 2s infinite ease-in-out !important;
 }
 
 @keyframes pulseBlinkRed {
@@ -196,16 +206,14 @@
                                             {% if a.department %}<div><strong>Department:</strong> {{ a.department }}</div>{% endif %}
                                         </div>
                                         {% if a.is_new_upload %}
-                                            <div class="alert alert-warning p-2 mt-2 mb-0 small fw-bold border-warning shadow-sm overflow-hidden" style="position: relative;">
-                                                <div class="d-flex align-items-center">
-                                                    <span class="badge bg-danger text-white fw-bold me-2 px-2 py-1 flex-shrink-0 animate-pulse">
+                                            <div class="alert blinking-color-banner p-2 mt-2 mb-0 small fw-bold border rounded shadow-sm">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <span class="badge bg-danger text-white fw-bold px-2 py-1 flex-shrink-0 animate-pulse">
                                                         <i class="bi bi-megaphone-fill me-1"></i> NEW COURSE ATTACHED
                                                     </span>
-                                                    <div class="marquee-track overflow-hidden w-100 position-relative" style="height: 22px;">
-                                                        <div class="marquee-sliding-text font-monospace fw-bold text-dark">
-                                                            ⚡ NEW COURSE ADDED: Student <span class="text-primary">{{ a.mat_no }}</span> has a new course (<span class="text-dark bg-light px-1 rounded border">{{ a.course_code }}</span>) in <span class="text-secondary">{{ a.session_name }}</span>. REASON: Student is active on Station <span class="text-success fw-bold">{{ a.ip_address or 'Current Workstation' }}</span>. Must be marked on this SAME computer station for exam continuity!
-                                                        </div>
-                                                    </div>
+                                                    <marquee scrollamount="4" behavior="scroll" direction="left" onmouseover="this.stop();" onmouseout="this.start();" class="w-100 font-monospace fw-bold text-dark">
+                                                        ⚡ NEW COURSE ADDED: Student <span class="text-primary fs-6">{{ a.mat_no }}</span> has a new course (<span class="badge bg-dark">{{ a.course_code }}</span>) in <span class="badge bg-secondary">{{ a.session_name }}</span>. REASON: Student is active on Station <span class="text-success fw-bold">{{ a.ip_address or 'Current Workstation' }}</span>. Must be marked on this SAME computer station for exam continuity!
+                                                    </marquee>
                                                 </div>
                                             </div>
                                         {% elif a.multi_count and a.multi_count > 1 %}
