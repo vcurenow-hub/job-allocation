@@ -1448,27 +1448,11 @@ def allocate_jobs_mixed_sessions(con, user_id, requested_count, manual=False, ad
 
         available_sessions = []
         for s in open_sessions:
-            if rem_multi == 0:
-                cnt = len(con.execute("""
-                    SELECT DISTINCT j.mat_no FROM jobs j
-                    WHERE j.session_id=? AND j.status='available'
-                      AND j.id NOT IN (SELECT job_id FROM allocations WHERE status != 'reported')
-                      AND j.mat_no NOT IN (
-                          SELECT j2.mat_no FROM allocations a2 JOIN jobs j2 ON j2.id = a2.job_id
-                          WHERE a2.user_id != ? AND a2.status != 'reported'
-                      )
-                    GROUP BY j.mat_no HAVING COUNT(*) = 1
-                """, (s["id"], user_id)).fetchall())
-            else:
-                cnt = con.execute("""
-                    SELECT COUNT(DISTINCT j.mat_no) AS n FROM jobs j
-                    WHERE j.session_id=? AND j.status='available'
-                      AND j.id NOT IN (SELECT job_id FROM allocations WHERE status != 'reported')
-                      AND j.mat_no NOT IN (
-                          SELECT j2.mat_no FROM allocations a2 JOIN jobs j2 ON j2.id = a2.job_id
-                          WHERE a2.user_id != ? AND a2.status != 'reported'
-                      )
-                """, (s["id"], user_id)).fetchone()["n"]
+            cnt = con.execute("""
+                SELECT COUNT(DISTINCT j.mat_no) AS n FROM jobs j
+                WHERE j.session_id=? AND j.status='available'
+                  AND j.id NOT IN (SELECT job_id FROM allocations WHERE status != 'reported')
+            """, (s["id"],)).fetchone()["n"]
 
             if cnt > 0:
                 available_sessions.append(s)
@@ -1832,31 +1816,23 @@ def report_allocation(allocation_id):
                 con.execute("UPDATE jobs SET status='review' WHERE id=?", (curr_job_id,))
                 con.execute("UPDATE allocations SET status='reported', finished_at=? WHERE id=?", (now(), curr_alloc_id))
 
-                replacement = available_job(con, ta["session_id"], user_id=user["id"])
+                other_active_courses = con.execute("""
+                    SELECT COUNT(*) AS n FROM allocations a
+                    JOIN jobs j ON j.id = a.job_id
+                    WHERE a.user_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
+                      AND a.id != ?
+                """, (user["id"], ta["mat_no"], curr_alloc_id)).fetchone()["n"]
+
                 replacement_id = None
-                if replacement:
-                    replacement_id = create_allocation(
-                        con, replacement["id"], user["id"],
-                        replacement_for=curr_alloc_id
-                    )
+                if other_active_courses == 0:
+                    try:
+                        allocate_jobs_mixed_sessions(con, user["id"], 1, manual=False)
+                    except ValueError:
+                        pass
 
-                con.execute("UPDATE reports SET replacement_allocation_id=? WHERE id=?", (replacement_id, report_id))
-
-                if replacement_id:
-                    message = (
-                        f"Report #{report_id}: {user['username']} reported "
-                        f"{ta['mat_no']} / {curr_course} ({reason}). "
-                        f"Replacement allocation #{replacement_id} issued."
-                    )
-                else:
-                    message = (
-                        f"Report #{report_id}: {user['username']} reported "
-                        f"{ta['mat_no']} / {curr_course} ({reason}). "
-                        "No replacement currently available."
-                    )
-
-            con.execute("INSERT INTO notifications(message,created_at) VALUES(?,?)", (message, now()))
-            reported_courses.append(curr_course)
+                message = f"Report #{report_id}: {user['username']} reported {ta['mat_no']} / {curr_course} ({reason})."
+                con.execute("INSERT INTO notifications(message,created_at) VALUES(?,?)", (message, now()))
+                reported_courses.append(curr_course)
 
         con.commit()
         flash(f"Report submitted for course(s): {', '.join(reported_courses)}. Sent to administrator.", "success")
