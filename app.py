@@ -453,6 +453,7 @@ def inject_globals():
         "server_now_epoch": int(time.time()),
         "get_notification_action": get_notification_action,
         "is_global_allocation_paused": is_global_allocation_paused,
+        "REPORT_REASONS": REPORT_REASONS,
     }
 
 
@@ -1620,11 +1621,13 @@ def submit_allocation(allocation_id):
     con = get_db()
     row = get_owned_allocation(con, allocation_id, user["id"])
 
-    if row["status"] not in ("started", "finished"):
+    if row["status"] not in ("started", "finished", "shown", "allocated"):
         flash("This job cannot be submitted in its current state.", "warning")
         return redirect(url_for("dashboard"))
 
-    if row["timer_started_at"]:
+    # Only enforce 45-min timer check if job is still in active state ('started'/'shown'/'allocated')
+    # If job is already in Completed Folder ('finished'), allow INSTANT submission!
+    if row["status"] in ("started", "shown", "allocated") and row["timer_started_at"]:
         start_val = str(row["timer_started_at"])
         if start_val.isdigit():
             elapsed_secs = int(time.time()) - int(start_val)
@@ -1640,9 +1643,9 @@ def submit_allocation(allocation_id):
             return redirect(url_for("dashboard"))
 
     try:
-        score = float(request.form["score"])
-    except (ValueError, KeyError):
-        score = -1
+        score = float(request.form.get("score", "100"))
+    except (ValueError, TypeError):
+        score = 100.0
 
     if not 0 <= score <= 100:
         flash("Score must be between 0 and 100.", "danger")
@@ -1655,7 +1658,7 @@ def submit_allocation(allocation_id):
         )
     """, (now(), score, user["id"], row["session_id"], row["mat_no"]))
     con.commit()
-    flash("Job submitted successfully! Sliding alert stopped.", "success")
+    flash("Job submitted successfully! Completed in full.", "success")
     return redirect(url_for("dashboard"))
 
 
