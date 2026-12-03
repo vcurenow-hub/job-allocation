@@ -748,10 +748,27 @@ def allocate_jobs_to_user(con, session_id, user_id, requested_count, manual=Fals
                     LIMIT 1
                 """, (session_id, session_id, user_id)).fetchone()
 
-                if not mat_row:
-                    break
+                if mat_row:
+                    mat_no = mat_row["mat_no"]
 
-                mat_no = mat_row["mat_no"]
+            # 5. Final Fallback Pool Sweep: Pick ANY remaining available job in this session table to guarantee ZERO unallocated leftovers!
+            if not mat_no:
+                sweep_row = con.execute("""
+                    SELECT j.mat_no FROM jobs j
+                    JOIN work_sessions s ON s.id = j.session_id
+                    WHERE j.session_id=? AND s.is_open=1 AND j.status='available'
+                      AND j.id NOT IN (
+                          SELECT job_id FROM allocations WHERE status != 'reported'
+                      )
+                    ORDER BY j.is_priority DESC, RANDOM()
+                    LIMIT 1
+                """, (session_id,)).fetchone()
+
+                if sweep_row:
+                    mat_no = sweep_row["mat_no"]
+
+            if not mat_no:
+                break
 
         mat_jobs = con.execute("""
             SELECT j.* FROM jobs j
@@ -835,7 +852,7 @@ def scored_job_count(con, user_id):
 
 
 def user_allocation_rows(con, user_id):
-    return con.execute("""
+    rows = con.execute("""
         SELECT
             MIN(a.id) AS id,
             a.user_id,
@@ -862,10 +879,31 @@ def user_allocation_rows(con, user_id):
         FROM allocations a
         JOIN jobs j ON j.id = a.job_id
         JOIN work_sessions s ON s.id = j.session_id
-        WHERE a.user_id = ? AND a.status IN ('allocated', 'shown', 'started')
+        WHERE a.user_id = ? AND j.mat_no IN (
+            SELECT j_sub.mat_no FROM allocations a_sub
+            JOIN jobs j_sub ON j_sub.id = a_sub.job_id
+            WHERE a_sub.user_id = ? AND a_sub.status IN ('allocated', 'shown', 'started')
+        ) AND a.status IN ('allocated', 'shown', 'started', 'finished', 'scored')
         GROUP BY j.mat_no
         ORDER BY MIN(a.id) DESC
-    """, (user_id,)).fetchall()
+    """, (user_id, user_id)).fetchall()
+
+    result = []
+    for r in rows:
+        r_dict = dict(r)
+        courses = con.execute("""
+            SELECT j.course_code, MAX(a.id) AS allocation_id, MAX(a.status) AS status, MAX(s.name) AS session_name
+            FROM allocations a
+            JOIN jobs j ON j.id = a.job_id
+            JOIN work_sessions s ON s.id = j.session_id
+            WHERE a.user_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started', 'finished', 'scored')
+            GROUP BY j.course_code
+            ORDER BY MIN(a.id)
+        """, (user_id, r["mat_no"])).fetchall()
+        r_dict["course_list"] = [dict(c) for c in courses]
+        result.append(r_dict)
+
+    return result
 
 
 def user_completed_allocation_rows(con, user_id):
@@ -1637,25 +1675,35 @@ def replace_done_allocation(allocation_id):
 
         con.execute("""
             UPDATE allocations SET status='finished', finished_at=?
-            WHERE user_id=? AND job_id IN (
-                SELECT id FROM jobs WHERE session_id=? AND mat_no=?
-            )
-        """, (now(), user["id"], row["session_id"], row["mat_no"]))
+            WHERE id=?
+        """, (now(), allocation_id))
 
         con.execute("""
-            UPDATE jobs SET status='finished' WHERE session_id=? AND mat_no=?
-        """, (row["session_id"], row["mat_no"]))
+            UPDATE jobs SET status='finished' WHERE id=?
+        """, (row["job_id"],))
+
+        # Check if student (mat_no) has other active courses remaining on this user's workstation
+        other_active_courses = con.execute("""
+            SELECT COUNT(*) AS n FROM allocations a
+            JOIN jobs j ON j.id = a.job_id
+            WHERE a.user_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
+              AND a.id != ?
+        """, (user["id"], row["mat_no"], allocation_id)).fetchone()["n"]
 
         replacement_units = 0
-        try:
-            replacement_units = allocate_jobs_mixed_sessions(con, user["id"], 1, manual=False)
-        except ValueError:
-            pass
+        if other_active_courses == 0:
+            # ONLY trigger replacement if ALL courses for this student are decided on!
+            try:
+                replacement_units = allocate_jobs_mixed_sessions(con, user["id"], 1, manual=False)
+            except ValueError:
+                pass
 
-        if replacement_units > 0:
-            flash("Job moved to Completed Folder. Replacement student unit assigned from an open session!", "success")
+        if other_active_courses > 0:
+            flash(f"Course '{row['course_code']}' for student {row['mat_no']} moved to Completed Folder. Student still has active courses remaining on your workstation.", "success")
+        elif replacement_units > 0:
+            flash(f"All courses for student {row['mat_no']} completed! Replacement student unit assigned from an open session.", "success")
         else:
-            flash("Job moved to Completed Folder. Session tables are currently closed or empty, so no replacement was allocated.", "warning")
+            flash(f"All courses for student {row['mat_no']} completed. Session tables are currently closed or empty, so no replacement was allocated.", "info")
 
         con.commit()
     except Exception as e:

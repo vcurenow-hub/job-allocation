@@ -4,52 +4,96 @@
 
 {% block head %}
 <style>
-@keyframes colorBlinkPulse {
+@-webkit-keyframes colorBlinkPulse {
     0% {
-        background-color: #fff3cd;
-        border-color: #ffc107;
-        box-shadow: 0 0 8px rgba(255, 193, 7, 0.6);
+        background-color: #fff3cd !important;
+        border-color: #ffc107 !important;
+        box-shadow: 0 0 10px rgba(255, 193, 7, 0.8) !important;
     }
     33% {
-        background-color: #f8d7da;
-        border-color: #dc3545;
-        box-shadow: 0 0 12px rgba(220, 53, 69, 0.8);
+        background-color: #f8d7da !important;
+        border-color: #dc3545 !important;
+        box-shadow: 0 0 14px rgba(220, 53, 69, 0.9) !important;
     }
     66% {
-        background-color: #ffe69c;
-        border-color: #fd7e14;
-        box-shadow: 0 0 10px rgba(253, 126, 20, 0.7);
+        background-color: #ffe69c !important;
+        border-color: #fd7e14 !important;
+        box-shadow: 0 0 12px rgba(253, 126, 20, 0.8) !important;
     }
     100% {
-        background-color: #fff3cd;
-        border-color: #ffc107;
-        box-shadow: 0 0 8px rgba(255, 193, 7, 0.6);
+        background-color: #fff3cd !important;
+        border-color: #ffc107 !important;
+        box-shadow: 0 0 10px rgba(255, 193, 7, 0.8) !important;
+    }
+}
+
+@keyframes colorBlinkPulse {
+    0% {
+        background-color: #fff3cd !important;
+        border-color: #ffc107 !important;
+        box-shadow: 0 0 10px rgba(255, 193, 7, 0.8) !important;
+    }
+    33% {
+        background-color: #f8d7da !important;
+        border-color: #dc3545 !important;
+        box-shadow: 0 0 14px rgba(220, 53, 69, 0.9) !important;
+    }
+    66% {
+        background-color: #ffe69c !important;
+        border-color: #fd7e14 !important;
+        box-shadow: 0 0 12px rgba(253, 126, 20, 0.8) !important;
+    }
+    100% {
+        background-color: #fff3cd !important;
+        border-color: #ffc107 !important;
+        box-shadow: 0 0 10px rgba(255, 193, 7, 0.8) !important;
     }
 }
 
 .blinking-color-banner {
-    animation: colorBlinkPulse 2s infinite ease-in-out !important;
+    -webkit-animation: colorBlinkPulse 1.5s infinite ease-in-out !important;
+    animation: colorBlinkPulse 1.5s infinite ease-in-out !important;
+    transition: background-color 0.5s ease, border-color 0.5s ease !important;
+}
+
+@-webkit-keyframes pulseBlinkRed {
+    0% {
+        background-color: #dc3545 !important;
+        border-color: #dc3545 !important;
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7) !important;
+    }
+    50% {
+        background-color: #ff2a42 !important;
+        border-color: #ff2a42 !important;
+        box-shadow: 0 0 14px 6px rgba(220, 53, 69, 0.9) !important;
+    }
+    100% {
+        background-color: #dc3545 !important;
+        border-color: #dc3545 !important;
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7) !important;
+    }
 }
 
 @keyframes pulseBlinkRed {
     0% {
-        background-color: #dc3545;
-        border-color: #dc3545;
-        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7);
+        background-color: #dc3545 !important;
+        border-color: #dc3545 !important;
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7) !important;
     }
     50% {
-        background-color: #ff2a42;
-        border-color: #ff2a42;
-        box-shadow: 0 0 12px 6px rgba(220, 53, 69, 0.9);
+        background-color: #ff2a42 !important;
+        border-color: #ff2a42 !important;
+        box-shadow: 0 0 14px 6px rgba(220, 53, 69, 0.9) !important;
     }
     100% {
-        background-color: #dc3545;
-        border-color: #dc3545;
-        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7);
+        background-color: #dc3545 !important;
+        border-color: #dc3545 !important;
+        box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7) !important;
     }
 }
 
 .blinking-red-btn {
+    -webkit-animation: pulseBlinkRed 1.2s infinite ease-in-out !important;
     animation: pulseBlinkRed 1.2s infinite ease-in-out !important;
     color: #ffffff !important;
 }
@@ -201,7 +245,21 @@
                                         <div class="bg-light p-2 rounded border small">
                                             <div><strong>Station:</strong> <span class="font-monospace text-success fw-bold">{{ a.ip_address or 'System Workstation' }}</span></div>
                                             <div><strong>Matriculation:</strong> <span class="font-monospace text-primary fw-bold" style="cursor: pointer;" title="Click to copy" onclick="copyMat('{{ a.mat_no }}', this)">{{ a.mat_no }} <i class="bi bi-clipboard ms-1 text-muted" style="font-size: 0.8rem;"></i></span></div>
-                                            <div><strong>Course Code:</strong> <span class="badge bg-dark">{{ a.course_code }}</span></div>
+                                            <div><strong>Course Code(s):</strong>
+                                                {% if a.course_list %}
+                                                    {% for crs in a.course_list %}
+                                                        {% if crs.status in ['finished', 'scored'] %}
+                                                            <span class="badge bg-success me-1 mb-1"><i class="bi bi-check-circle-fill me-1"></i>{{ crs.course_code }} DONE</span>
+                                                        {% elif crs.status == 'reported' %}
+                                                            <span class="badge bg-danger me-1 mb-1"><i class="bi bi-flag-fill me-1"></i>{{ crs.course_code }} REPORTED</span>
+                                                        {% else %}
+                                                            <span class="badge bg-dark me-1 mb-1">{{ crs.course_code }}</span>
+                                                        {% endif %}
+                                                    {% endfor %}
+                                                {% else %}
+                                                    <span class="badge bg-dark">{{ a.course_code }}</span>
+                                                {% endif %}
+                                            </div>
                                             {% if a.student_name %}<div><strong>Student Name:</strong> {{ a.student_name }}</div>{% endif %}
                                             {% if a.department %}<div><strong>Department:</strong> {{ a.department }}</div>{% endif %}
                                         </div>
@@ -285,15 +343,39 @@
                                             </div>
                                         {% endif %}
 
-                                        <!-- "Already Done / Replace" Button with Admin & Timer Activation Control -->
+                                        <!-- "Already Done / Replace" Button / Dropdown -->
                                         {% if a.status in ['shown', 'started'] %}
                                             <div class="done-btn-container mb-1" data-unlock-at="{{ a.done_btn_unlock_at }}" data-override="{{ a.done_btn_override }}">
-                                                <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=a.id) }}" class="done-form" onsubmit="return confirm('Are you sure you verified that this job is already done? Click OK to confirm and receive an automatic replacement.');">
-                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                    <button type="submit" class="btn btn-sm btn-outline-success w-100 fw-bold done-submit-btn">
-                                                        <i class="bi bi-arrow-repeat me-1"></i> Job Already Done / Replace
-                                                    </button>
-                                                </form>
+                                                {% if a.course_list and a.course_list|length > 1 %}
+                                                    <div class="dropdown done-form w-100">
+                                                        <button class="btn btn-sm btn-outline-success dropdown-toggle fw-bold w-100 shadow-sm done-submit-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                                            <i class="bi bi-check2-square me-1"></i> Select Active Course Done
+                                                        </button>
+                                                        <ul class="dropdown-menu dropdown-menu-end shadow p-2" style="min-width: 240px;">
+                                                            <li><h6 class="dropdown-header text-uppercase fw-bold text-success"><i class="bi bi-journal-check me-1"></i>Select Completed Course</h6></li>
+                                                            {% for crs in a.course_list %}
+                                                                {% if crs.status in ['allocated', 'shown', 'started'] %}
+                                                                    <li>
+                                                                        <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=crs.allocation_id) }}" onsubmit="return confirm('Mark course {{ crs.course_code }} for student {{ a.mat_no }} as DONE?');">
+                                                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                                            <button type="submit" class="dropdown-item fw-bold py-2 border-bottom text-success">
+                                                                                <i class="bi bi-check-circle-fill me-2"></i> Mark <span class="badge bg-dark ms-1">{{ crs.course_code }}</span> as Done
+                                                                            </button>
+                                                                        </form>
+                                                                    </li>
+                                                                {% endif %}
+                                                            {% endfor %}
+                                                        </ul>
+                                                    </div>
+                                                {% else %}
+                                                    <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=a.id) }}" class="done-form" onsubmit="return confirm('Are you sure you verified that this job is already done? Click OK to confirm and receive an automatic replacement.');">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <button type="submit" class="btn btn-sm btn-outline-success w-100 fw-bold done-submit-btn">
+                                                            <i class="bi bi-arrow-repeat me-1"></i> Job Already Done / Replace
+                                                        </button>
+                                                    </form>
+                                                {% endif %}
+
                                                 <div class="done-lock-msg text-center p-2 bg-light border rounded small fw-bold text-muted d-none">
                                                     <i class="bi bi-lock-fill text-warning me-1"></i> "Already Done" unlocks in <span class="done-countdown">Calculating...</span>
                                                 </div>
@@ -302,34 +384,66 @@
                                                 </div>
                                             </div>
 
-                                            <button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="collapse" data-bs-target="#reportForm{{ a.id }}">
-                                                <i class="bi bi-flag me-1"></i> Report Issue
-                                            </button>
-                                            <div class="collapse mt-2" id="reportForm{{ a.id }}">
-                                                <form method="post" action="{{ url_for('report_allocation', allocation_id=a.id) }}" class="card card-body p-2 border-danger bg-light-subtle">
-                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <!-- "Report Issue" Dropdown / Button -->
+                                            {% if a.course_list and a.course_list|length > 1 %}
+                                                <div class="dropdown w-100">
+                                                    <button class="btn btn-sm btn-outline-danger dropdown-toggle fw-bold w-100 shadow-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                                        <i class="bi bi-flag me-1"></i> Select Active Course to Report
+                                                    </button>
+                                                    <ul class="dropdown-menu dropdown-menu-end shadow p-2" style="min-width: 240px;">
+                                                        <li><h6 class="dropdown-header text-uppercase fw-bold text-danger"><i class="bi bi-exclamation-triangle me-1"></i>Select Course with Issue</h6></li>
+                                                        {% for crs in a.course_list %}
+                                                            {% if crs.status in ['allocated', 'shown', 'started'] %}
+                                                                <li>
+                                                                    <button type="button" class="dropdown-item fw-bold py-2 border-bottom text-danger" data-bs-toggle="collapse" data-bs-target="#reportFormCrs{{ crs.allocation_id }}">
+                                                                        <i class="bi bi-flag-fill me-2"></i> Report Issue on <span class="badge bg-dark ms-1">{{ crs.course_code }}</span>
+                                                                    </button>
+                                                                </li>
+                                                            {% endif %}
+                                                        {% endfor %}
+                                                    </ul>
+                                                </div>
 
-                                                    {% if a.multi_count and a.multi_count > 1 %}
-                                                        <label class="form-label small font-semibold text-danger mb-1">Target Course to Report:</label>
-                                                        <select name="target_course" class="form-select form-select-sm mb-2" required>
-                                                            <option value="all" selected>🌐 All Attached Courses ({{ a.course_code }})</option>
-                                                            {% for c_code in a.course_code.split(',') %}
-                                                                <option value="{{ c_code.strip() }}">📌 Only Course: {{ c_code.strip() }}</option>
+                                                {% for crs in a.course_list %}
+                                                    {% if crs.status in ['allocated', 'shown', 'started'] %}
+                                                        <div class="collapse mt-2" id="reportFormCrs{{ crs.allocation_id }}">
+                                                            <form method="post" action="{{ url_for('report_allocation', allocation_id=crs.allocation_id) }}" class="card card-body p-2 border-danger bg-light-subtle">
+                                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                                <div class="small fw-bold text-danger mb-1"><i class="bi bi-flag-fill me-1"></i>Reporting Issue on Course: <span class="badge bg-dark">{{ crs.course_code }}</span></div>
+                                                                <label class="form-label small font-semibold text-danger mb-1">Reason for Report:</label>
+                                                                <select name="reason" class="form-select form-select-sm mb-2" required>
+                                                                    <option value="">Select reason...</option>
+                                                                    {% for reason in REPORT_REASONS %}
+                                                                        <option value="{{ reason }}">{{ reason }}</option>
+                                                                    {% endfor %}
+                                                                </select>
+                                                                <label class="form-label small font-semibold text-danger mb-1">Explanation / Notes:</label>
+                                                                <textarea name="explanation" class="form-control form-control-sm mb-2" rows="2" placeholder="Briefly describe what happened..." required></textarea>
+                                                                <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-send me-1"></i> Submit Course Report</button>
+                                                            </form>
+                                                        </div>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            {% else %}
+                                                <button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="collapse" data-bs-target="#reportForm{{ a.id }}">
+                                                    <i class="bi bi-flag me-1"></i> Report Issue
+                                                </button>
+                                                <div class="collapse mt-2" id="reportForm{{ a.id }}">
+                                                    <form method="post" action="{{ url_for('report_allocation', allocation_id=a.id) }}" class="card card-body p-2 border-danger bg-light-subtle">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <label class="form-label small font-semibold text-danger mb-1">Reason for Report:</label>
+                                                        <select name="reason" class="form-select form-select-sm mb-2" required>
+                                                            <option value="">Select reason...</option>
+                                                            {% for reason in REPORT_REASONS %}
+                                                                <option value="{{ reason }}">{{ reason }}</option>
                                                             {% endfor %}
                                                         </select>
-                                                    {% endif %}
-
-                                                    <label class="form-label small font-semibold text-danger mb-1">Select Issue Reason:</label>
-                                                    <select name="reason" class="form-select form-select-sm mb-2" required>
-                                                        <option value="">Select reason...</option>
-                                                        <option value="Course not registered">Course not registered</option>
-                                                        <option value="Invalid matriculation number">Invalid matriculation number</option>
-                                                        <option value="System malfunctioning">System malfunctioning</option>
-                                                    </select>
-                                                    <input type="text" name="explanation" class="form-control form-control-sm mb-2" placeholder="Brief explanation..." maxlength="500" required>
-                                                    <button class="btn btn-sm btn-danger fw-bold"><i class="bi bi-send me-1"></i> Submit Course Report</button>
-                                                </form>
-                                            </div>
+                                                        <label class="form-label small font-semibold text-danger mb-1">Explanation / Notes:</label>
+                                                        <textarea name="explanation" class="form-control form-control-sm mb-2" rows="2" placeholder="Briefly describe what happened..." required></textarea>
+                                                        <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-send me-1"></i> Submit Course Report</button>
+                                                    </form>
+                                                </div>
+                                            {% endif %}
                                         {% endif %}
                                     </div>
                                 </td>
@@ -607,6 +721,28 @@ document.addEventListener('DOMContentLoaded', function () {
 
     updateTimers();
     setInterval(updateTimers, 1000);
+
+    // Universal Cross-Browser Active Color Blinking Controller for All Systems
+    setInterval(function () {
+        const banners = document.querySelectorAll('.blinking-color-banner');
+        banners.forEach(b => {
+            if (!b.dataset.colorState) b.dataset.colorState = "0";
+            let state = parseInt(b.dataset.colorState, 10);
+            state = (state + 1) % 3;
+            b.dataset.colorState = state;
+
+            if (state === 0) {
+                b.style.setProperty('background-color', '#fff3cd', 'important');
+                b.style.setProperty('border-color', '#ffc107', 'important');
+            } else if (state === 1) {
+                b.style.setProperty('background-color', '#f8d7da', 'important');
+                b.style.setProperty('border-color', '#dc3545', 'important');
+            } else {
+                b.style.setProperty('background-color', '#ffe69c', 'important');
+                b.style.setProperty('border-color', '#fd7e14', 'important');
+            }
+        });
+    }, 800);
 
     function updateDoneButtonTimers() {
         document.querySelectorAll('.done-btn-container').forEach(container => {
