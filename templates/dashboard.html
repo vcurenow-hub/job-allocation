@@ -345,33 +345,47 @@
 
                                         <!-- "Already Done / Replace" Button / Dropdown -->
                                         {% if a.status in ['shown', 'started'] %}
+                                            {% set active_courses = [] %}
+                                            {% if a.course_list %}
+                                                {% for crs in a.course_list %}
+                                                    {% if crs.status in ['allocated', 'shown', 'started'] %}
+                                                        {% set _ = active_courses.append(crs) %}
+                                                    {% endif %}
+                                                {% endfor %}
+                                            {% endif %}
+
                                             <div class="done-btn-container mb-1" data-unlock-at="{{ a.done_btn_unlock_at }}" data-override="{{ a.done_btn_override }}">
-                                                {% if a.course_list and a.course_list|length > 1 %}
+                                                {% if active_courses|length > 1 %}
                                                     <div class="dropdown done-form w-100">
                                                         <button class="btn btn-sm btn-outline-success dropdown-toggle fw-bold w-100 shadow-sm done-submit-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                                                             <i class="bi bi-check2-square me-1"></i> Select Active Course Done
                                                         </button>
                                                         <ul class="dropdown-menu dropdown-menu-end shadow p-2" style="min-width: 240px;">
                                                             <li><h6 class="dropdown-header text-uppercase fw-bold text-success"><i class="bi bi-journal-check me-1"></i>Select Completed Course</h6></li>
-                                                            {% for crs in a.course_list %}
-                                                                {% if crs.status in ['allocated', 'shown', 'started'] %}
-                                                                    <li>
-                                                                        <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=crs.allocation_id) }}" onsubmit="return confirm('Mark course {{ crs.course_code }} for student {{ a.mat_no }} as DONE?');">
-                                                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                                            <button type="submit" class="dropdown-item fw-bold py-2 border-bottom text-success">
-                                                                                <i class="bi bi-check-circle-fill me-2"></i> Mark <span class="badge bg-dark ms-1">{{ crs.course_code }}</span> as Done
-                                                                            </button>
-                                                                        </form>
-                                                                    </li>
-                                                                {% endif %}
+                                                            {% for crs in active_courses %}
+                                                                <li>
+                                                                    <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=crs.allocation_id) }}" onsubmit="return confirm('Mark course {{ crs.course_code }} for student {{ a.mat_no }} as DONE?');">
+                                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                                        <button type="submit" class="dropdown-item fw-bold py-2 border-bottom text-success">
+                                                                            <i class="bi bi-check-circle-fill me-2"></i> Mark <span class="badge bg-dark ms-1">{{ crs.course_code }}</span> as Done
+                                                                        </button>
+                                                                    </form>
+                                                                </li>
                                                             {% endfor %}
                                                         </ul>
                                                     </div>
-                                                {% else %}
-                                                    <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=a.id) }}" class="done-form" onsubmit="return confirm('Are you sure you verified that this job is already done? Click OK to confirm and receive an automatic replacement.');">
+                                                {% elif active_courses|length == 1 %}
+                                                    <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=active_courses[0].allocation_id) }}" class="done-form" onsubmit="return confirm('Mark course {{ active_courses[0].course_code }} for student {{ a.mat_no }} as DONE?');">
                                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                        <button type="submit" class="btn btn-sm btn-outline-success w-100 fw-bold done-submit-btn">
-                                                            <i class="bi bi-arrow-repeat me-1"></i> Job Already Done / Replace
+                                                        <button type="submit" class="btn btn-sm btn-outline-success w-100 fw-bold done-submit-btn shadow-sm">
+                                                            <i class="bi bi-check-circle-fill me-1"></i> Mark {{ active_courses[0].course_code }} Done / Replace
+                                                        </button>
+                                                    </form>
+                                                {% else %}
+                                                    <form method="post" action="{{ url_for('replace_done_allocation', allocation_id=a.id) }}" class="done-form" onsubmit="return confirm('Mark job as DONE?');">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <button type="submit" class="btn btn-sm btn-outline-success w-100 fw-bold done-submit-btn shadow-sm">
+                                                            <i class="bi bi-check-circle-fill me-1"></i> Job Already Done / Replace
                                                         </button>
                                                     </form>
                                                 {% endif %}
@@ -385,45 +399,60 @@
                                             </div>
 
                                             <!-- "Report Issue" Dropdown / Button -->
-                                            {% if a.course_list and a.course_list|length > 1 %}
+                                            {% if active_courses|length > 1 %}
                                                 <div class="dropdown w-100">
                                                     <button class="btn btn-sm btn-outline-danger dropdown-toggle fw-bold w-100 shadow-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                                                         <i class="bi bi-flag me-1"></i> Select Active Course to Report
                                                     </button>
                                                     <ul class="dropdown-menu dropdown-menu-end shadow p-2" style="min-width: 240px;">
                                                         <li><h6 class="dropdown-header text-uppercase fw-bold text-danger"><i class="bi bi-exclamation-triangle me-1"></i>Select Course with Issue</h6></li>
-                                                        {% for crs in a.course_list %}
-                                                            {% if crs.status in ['allocated', 'shown', 'started'] %}
-                                                                <li>
-                                                                    <button type="button" class="dropdown-item fw-bold py-2 border-bottom text-danger" data-bs-toggle="collapse" data-bs-target="#reportFormCrs{{ crs.allocation_id }}">
-                                                                        <i class="bi bi-flag-fill me-2"></i> Report Issue on <span class="badge bg-dark ms-1">{{ crs.course_code }}</span>
-                                                                    </button>
-                                                                </li>
-                                                            {% endif %}
+                                                        {% for crs in active_courses %}
+                                                            <li>
+                                                                <button type="button" class="dropdown-item fw-bold py-2 border-bottom text-danger" data-bs-toggle="collapse" data-bs-target="#reportFormCrs{{ crs.allocation_id }}">
+                                                                    <i class="bi bi-flag-fill me-2"></i> Report Issue on <span class="badge bg-dark ms-1">{{ crs.course_code }}</span>
+                                                                </button>
+                                                            </li>
                                                         {% endfor %}
                                                     </ul>
                                                 </div>
 
-                                                {% for crs in a.course_list %}
-                                                    {% if crs.status in ['allocated', 'shown', 'started'] %}
-                                                        <div class="collapse mt-2" id="reportFormCrs{{ crs.allocation_id }}">
-                                                            <form method="post" action="{{ url_for('report_allocation', allocation_id=crs.allocation_id) }}" class="card card-body p-2 border-danger bg-light-subtle">
-                                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                                                <div class="small fw-bold text-danger mb-1"><i class="bi bi-flag-fill me-1"></i>Reporting Issue on Course: <span class="badge bg-dark">{{ crs.course_code }}</span></div>
-                                                                <label class="form-label small font-semibold text-danger mb-1">Reason for Report:</label>
-                                                                <select name="reason" class="form-select form-select-sm mb-2" required>
-                                                                    <option value="">Select reason...</option>
-                                                                    {% for reason in REPORT_REASONS %}
-                                                                        <option value="{{ reason }}">{{ reason }}</option>
-                                                                    {% endfor %}
-                                                                </select>
-                                                                <label class="form-label small font-semibold text-danger mb-1">Explanation / Notes:</label>
-                                                                <textarea name="explanation" class="form-control form-control-sm mb-2" rows="2" placeholder="Briefly describe what happened..." required></textarea>
-                                                                <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-send me-1"></i> Submit Course Report</button>
-                                                            </form>
-                                                        </div>
-                                                    {% endif %}
+                                                {% for crs in active_courses %}
+                                                    <div class="collapse mt-2" id="reportFormCrs{{ crs.allocation_id }}">
+                                                        <form method="post" action="{{ url_for('report_allocation', allocation_id=crs.allocation_id) }}" class="card card-body p-2 border-danger bg-light-subtle">
+                                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                            <div class="small fw-bold text-danger mb-1"><i class="bi bi-flag-fill me-1"></i>Reporting Issue on Course: <span class="badge bg-dark">{{ crs.course_code }}</span></div>
+                                                            <label class="form-label small font-semibold text-danger mb-1">Reason for Report:</label>
+                                                            <select name="reason" class="form-select form-select-sm mb-2" required>
+                                                                <option value="">Select reason...</option>
+                                                                {% for reason in REPORT_REASONS %}
+                                                                    <option value="{{ reason }}">{{ reason }}</option>
+                                                                {% endfor %}
+                                                            </select>
+                                                            <label class="form-label small font-semibold text-danger mb-1">Explanation / Notes:</label>
+                                                            <textarea name="explanation" class="form-control form-control-sm mb-2" rows="2" placeholder="Briefly describe what happened..." required></textarea>
+                                                            <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-send me-1"></i> Submit Course Report</button>
+                                                        </form>
+                                                    </div>
                                                 {% endfor %}
+                                            {% elif active_courses|length == 1 %}
+                                                <button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="collapse" data-bs-target="#reportForm{{ active_courses[0].allocation_id }}">
+                                                    <i class="bi bi-flag me-1"></i> Report Issue
+                                                </button>
+                                                <div class="collapse mt-2" id="reportForm{{ active_courses[0].allocation_id }}">
+                                                    <form method="post" action="{{ url_for('report_allocation', allocation_id=active_courses[0].allocation_id) }}" class="card card-body p-2 border-danger bg-light-subtle">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <label class="form-label small font-semibold text-danger mb-1">Reason for Report:</label>
+                                                        <select name="reason" class="form-select form-select-sm mb-2" required>
+                                                            <option value="">Select reason...</option>
+                                                            {% for reason in REPORT_REASONS %}
+                                                                <option value="{{ reason }}">{{ reason }}</option>
+                                                            {% endfor %}
+                                                        </select>
+                                                        <label class="form-label small font-semibold text-danger mb-1">Explanation / Notes:</label>
+                                                        <textarea name="explanation" class="form-control form-control-sm mb-2" rows="2" placeholder="Briefly describe what happened..." required></textarea>
+                                                        <button type="submit" class="btn btn-sm btn-danger fw-bold"><i class="bi bi-send me-1"></i> Submit Course Report</button>
+                                                    </form>
+                                                </div>
                                             {% else %}
                                                 <button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="collapse" data-bs-target="#reportForm{{ a.id }}">
                                                     <i class="bi bi-flag me-1"></i> Report Issue
