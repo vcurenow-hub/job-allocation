@@ -556,11 +556,8 @@ def run_persistent_continuity_scan(con):
                 """, (mat_no,))
 
                 for uj in unassigned_jobs:
-                    con.execute("""
-                        INSERT INTO allocations(job_id, user_id, status, ip_address, created_at, shown_at, started_at, timer_started_at, is_new_upload, manual)
-                        VALUES(?, ?, 'started', ?, ?, ?, ?, ?, 1, 1)
-                    """, (uj["id"], user_id, ip_val, now_str, now_str, now_str, timer_start))
-                    con.execute("UPDATE jobs SET status='assigned' WHERE id=?", (uj["id"],))
+                    create_allocation(con, uj["id"], user_id, manual=False)
+                    con.execute("UPDATE allocations SET is_new_upload=1 WHERE job_id=? AND user_id=?", (uj["id"], user_id))
                     linked_count += 1
 
         if linked_count > 0:
@@ -866,7 +863,8 @@ def user_allocation_rows(con, user_id):
             j.department,
             j.source,
             CASE
-                WHEN SUM(CASE WHEN a.status IN ('allocated', 'shown', 'started') THEN 1 ELSE 0 END) > 0 THEN 'started'
+                WHEN SUM(CASE WHEN a.status IN ('shown', 'started') THEN 1 ELSE 0 END) > 0 THEN 'started'
+                WHEN SUM(CASE WHEN a.status = 'allocated' THEN 1 ELSE 0 END) > 0 THEN 'allocated'
                 ELSE MAX(a.status)
             END AS status,
             COUNT(DISTINCT j.course_code) AS multi_count,
