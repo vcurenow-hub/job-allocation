@@ -865,7 +865,10 @@ def user_allocation_rows(con, user_id):
             j.signature_id,
             j.department,
             j.source,
-            MIN(a.status) AS status,
+            CASE
+                WHEN SUM(CASE WHEN a.status IN ('allocated', 'shown', 'started') THEN 1 ELSE 0 END) > 0 THEN 'started'
+                ELSE MAX(a.status)
+            END AS status,
             COUNT(DISTINCT j.course_code) AS multi_count,
             GROUP_CONCAT(DISTINCT j.course_code) AS all_student_courses,
             MAX(a.score) AS score,
@@ -913,7 +916,7 @@ def user_completed_allocation_rows(con, user_id):
             MIN(a.id) AS id,
             a.user_id,
             j.session_id,
-            s.name AS session_name,
+            GROUP_CONCAT(DISTINCT s.name) AS session_name,
             j.mat_no,
             GROUP_CONCAT(DISTINCT j.course_code) AS course_code,
             j.student_name,
@@ -932,9 +935,14 @@ def user_completed_allocation_rows(con, user_id):
         JOIN jobs j ON j.id = a.job_id
         JOIN work_sessions s ON s.id = j.session_id
         WHERE a.user_id = ? AND a.status IN ('finished', 'scored')
-        GROUP BY j.session_id, j.mat_no
+          AND j.mat_no NOT IN (
+              SELECT j_active.mat_no FROM allocations a_active
+              JOIN jobs j_active ON j_active.id = a_active.job_id
+              WHERE a_active.user_id = ? AND a_active.status IN ('allocated', 'shown', 'started')
+          )
+        GROUP BY j.mat_no
         ORDER BY MIN(a.id) DESC
-    """, (user_id,)).fetchall()
+    """, (user_id, user_id)).fetchall()
 
 
 def user_report_rows(con, user_id):
@@ -1653,7 +1661,7 @@ def replace_done_allocation(allocation_id):
     con = get_db()
     row = get_owned_allocation(con, allocation_id, user["id"])
 
-    if row["status"] not in ("shown", "started"):
+    if row["status"] not in ("allocated", "shown", "started"):
         flash("You can request a replacement for an active or started job.", "warning")
         return redirect(url_for("dashboard"))
 
@@ -1756,8 +1764,8 @@ def report_allocation(allocation_id):
     con = get_db()
     row = get_owned_allocation(con, allocation_id, user["id"])
 
-    if row["status"] not in ("shown", "started"):
-        flash("You can report a job only after it has been shown.", "warning")
+    if row["status"] not in ("allocated", "shown", "started"):
+        flash("You can report an active allocation.", "warning")
         return redirect(url_for("dashboard"))
 
     reason = request.form.get("reason", "").strip()
@@ -1772,13 +1780,13 @@ def report_allocation(allocation_id):
         target_allocs = con.execute("""
             SELECT a.id AS alloc_id, a.job_id, j.course_code, j.mat_no, j.session_id
             FROM allocations a JOIN jobs j ON j.id = a.job_id
-            WHERE a.user_id = ? AND j.session_id = ? AND j.mat_no = ? AND j.course_code = ? AND a.status IN ('shown', 'started')
+            WHERE a.user_id = ? AND j.session_id = ? AND j.mat_no = ? AND j.course_code = ? AND a.status IN ('allocated', 'shown', 'started')
         """, (user["id"], row["session_id"], row["mat_no"], target_course)).fetchall()
     else:
         target_allocs = con.execute("""
             SELECT a.id AS alloc_id, a.job_id, j.course_code, j.mat_no, j.session_id
             FROM allocations a JOIN jobs j ON j.id = a.job_id
-            WHERE a.user_id = ? AND j.session_id = ? AND j.mat_no = ? AND a.status IN ('shown', 'started')
+            WHERE a.user_id = ? AND j.session_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
         """, (user["id"], row["session_id"], row["mat_no"])).fetchall()
 
     if not target_allocs:
