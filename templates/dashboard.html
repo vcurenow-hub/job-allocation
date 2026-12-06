@@ -338,6 +338,15 @@
                                             </div>
                                             {% if a.student_name %}<div><strong>Student Name:</strong> {{ a.student_name }}</div>{% endif %}
                                             {% if a.department %}<div><strong>Department:</strong> {{ a.department }}</div>{% endif %}
+
+                                            <div class="mt-2 pt-2 border-top small">
+                                                <div><i class="bi bi-clock-history me-1 text-primary"></i><strong>Time Allocated:</strong> <span class="fw-semibold text-dark">{{ a.created_at }}</span></div>
+                                                {% if a.started_at %}
+                                                    <div><i class="bi bi-play-circle me-1 text-success"></i><strong>Time Started:</strong> <span class="fw-semibold text-success">{{ a.started_at }}</span></div>
+                                                {% else %}
+                                                    <div><i class="bi bi-pause-circle me-1 text-danger"></i><strong>Time Started:</strong> <span class="text-muted opacity-75">Not Started Yet</span></div>
+                                                {% endif %}
+                                            </div>
                                         </div>
                                         {% if a.is_new_upload %}
                                             <div class="alert blinking-color-banner p-2 mt-2 mb-0 small fw-bold border rounded shadow-sm">
@@ -377,7 +386,7 @@
                                             <div class="modal fade" id="ipModal{{ a.id }}" tabindex="-1" aria-hidden="true">
                                                 <div class="modal-dialog">
                                                     <div class="modal-content">
-                                                        <form method="post" action="{{ url_for('show_allocation', allocation_id=a.id) }}">
+                                                        <form method="post" action="{{ url_for('show_allocation', allocation_id=active_courses[0].allocation_id if active_courses else a.id) }}">
                                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                                             <div class="modal-header bg-primary text-white">
                                                                 <h5 class="modal-title fw-bold"><i class="bi bi-hdd-network me-2"></i>Enter IP / Station Number</h5>
@@ -602,6 +611,16 @@
                                         <div><strong>Course Code:</strong> <span class="badge bg-dark">{{ ca.course_code }}</span></div>
                                         {% if ca.student_name %}<div><strong>Student Name:</strong> {{ ca.student_name }}</div>{% endif %}
                                         {% if ca.department %}<div><strong>Department:</strong> {{ ca.department }}</div>{% endif %}
+
+                                        <div class="mt-2 pt-2 border-top small">
+                                            <div><i class="bi bi-clock-history me-1 text-primary"></i><strong>Time Allocated:</strong> <span class="fw-semibold text-dark">{{ ca.created_at }}</span></div>
+                                            {% if ca.started_at %}
+                                                <div><i class="bi bi-play-circle me-1 text-success"></i><strong>Time Started:</strong> <span class="fw-semibold text-success">{{ ca.started_at }}</span></div>
+                                            {% endif %}
+                                            {% if ca.finished_at %}
+                                                <div><i class="bi bi-check2-circle me-1 text-info"></i><strong>Time Finished:</strong> <span class="fw-semibold text-info">{{ ca.finished_at }}</span></div>
+                                            {% endif %}
+                                        </div>
                                     </div>
                                 </td>
                                 <td>

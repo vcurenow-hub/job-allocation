@@ -279,11 +279,14 @@
                                             </td>
                                             <td>
                                                 {% if r.allocated_at or r.created_at %}
-                                                    <div class="small fw-bold text-dark mb-1"><i class="bi bi-calendar-event text-primary me-1"></i>Allocated At: <br><span class="font-monospace">{{ r.allocated_at or r.created_at }}</span></div>
+                                                    <div class="small fw-bold text-dark mb-1"><i class="bi bi-clock-history text-primary me-1"></i>Allocated: <span class="font-monospace text-dark">{{ r.allocated_at or r.created_at }}</span></div>
+                                                {% endif %}
+                                                {% if r.started_at %}
+                                                    <div class="small fw-bold text-success mb-1"><i class="bi bi-play-circle text-success me-1"></i>Started: <span class="font-monospace text-success">{{ r.started_at }}</span></div>
                                                 {% endif %}
                                                 {% if r.allocation_status == 'started' and r.timer_started_at %}
                                                     <div class="admin-timer small text-danger fw-bold" data-timer-start="{{ r.timer_started_at }}">
-                                                        <i class="bi bi-clock me-1"></i> <span class="admin-countdown">Calculating...</span>
+                                                        <i class="bi bi-stopwatch me-1"></i> <span class="admin-countdown">Calculating...</span>
                                                     </div>
                                                 {% endif %}
                                                 {% if not r.allocated_at and not r.created_at %}

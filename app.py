@@ -522,8 +522,10 @@ def run_persistent_continuity_scan(con):
             SELECT DISTINCT a.user_id, j.mat_no, a.ip_address, a.timer_started_at
             FROM allocations a
             JOIN jobs j ON j.id = a.job_id
-            WHERE a.status IN ('allocated', 'shown', 'started')
-               OR (a.status = 'finished' AND a.finished_at >= ?)
+            JOIN users u ON u.id = a.user_id
+            WHERE u.active=1 AND u.approved=1 AND u.allocations_blocked=0
+              AND (a.status IN ('allocated', 'shown', 'started')
+                   OR (a.status = 'finished' AND a.finished_at >= ?))
             ORDER BY a.id DESC
         """, (ten_mins_ago,)).fetchall()
 
@@ -533,6 +535,10 @@ def run_persistent_continuity_scan(con):
 
         for s in active_students:
             user_id = s["user_id"]
+            u_check = con.execute("SELECT active, approved, allocations_blocked FROM users WHERE id=?", (user_id,)).fetchone()
+            if not u_check or not u_check["active"] or not u_check["approved"] or u_check["allocations_blocked"]:
+                continue
+
             mat_no = s["mat_no"]
             ip_val = s["ip_address"] or ''
             timer_start = s["timer_started_at"] or str(now_epoch)
@@ -648,6 +654,12 @@ def create_allocation(con, job_id, user_id, manual=False,
 def allocate_jobs_to_user(con, session_id, user_id, requested_count, manual=False, admin_id=None, max_multi_mats_allowed=2):
     if is_global_allocation_paused(con) and not manual:
         raise ValueError("Job allocations are currently paused globally by the administrator.")
+
+    u_row = con.execute("SELECT active, approved, allocations_blocked FROM users WHERE id=?", (user_id,)).fetchone()
+    if not u_row or not u_row["active"] or not u_row["approved"]:
+        return 0, 0
+    if u_row["allocations_blocked"] and not manual:
+        return 0, 0
 
     session_row = con.execute("SELECT is_open FROM work_sessions WHERE id=?", (session_id,)).fetchone()
     if not session_row or not session_row["is_open"]:
@@ -927,6 +939,8 @@ def user_completed_allocation_rows(con, user_id):
             MAX(a.score) AS score,
             MAX(a.ip_address) AS ip_address,
             MAX(a.timer_started_at) AS timer_started_at,
+            MAX(a.created_at) AS created_at,
+            MAX(a.started_at) AS started_at,
             MAX(a.submitted_at) AS submitted_at,
             MAX(a.finished_at) AS finished_at
         FROM allocations a
@@ -1432,6 +1446,12 @@ def dashboard():
 
 
 def allocate_jobs_mixed_sessions(con, user_id, requested_count, manual=False, admin_id=None):
+    u_row = con.execute("SELECT active, approved, allocations_blocked FROM users WHERE id=?", (user_id,)).fetchone()
+    if not u_row or not u_row["active"] or not u_row["approved"]:
+        return 0
+    if u_row["allocations_blocked"] and not manual:
+        return 0
+
     open_sessions = con.execute("""
         SELECT * FROM work_sessions WHERE is_open=1 ORDER BY sequence
     """).fetchall()
@@ -1581,8 +1601,8 @@ def show_allocation(allocation_id):
     con = get_db()
     row = get_owned_allocation(con, allocation_id, user["id"])
 
-    if row["status"] != "allocated":
-        flash("This job cannot be shown in its current state.", "warning")
+    if row["status"] not in ("allocated", "shown", "started"):
+        flash("This job cannot be opened in its current state.", "warning")
         return redirect(url_for("dashboard"))
 
     ip_address = request.form.get("ip_address", "").strip()
@@ -1594,11 +1614,16 @@ def show_allocation(allocation_id):
     now_str = now()
 
     con.execute("""
-        UPDATE allocations SET status='started', shown_at=?, started_at=?, timer_started_at=?, ip_address=?
-        WHERE user_id=? AND status='allocated' AND job_id IN (
-            SELECT id FROM jobs WHERE session_id=? AND mat_no=?
-        )
-    """, (now_str, now_str, str(now_epoch), ip_address, user["id"], row["session_id"], row["mat_no"]))
+        UPDATE allocations
+        SET status='started',
+            shown_at = COALESCE(shown_at, ?),
+            started_at = COALESCE(started_at, ?),
+            timer_started_at = COALESCE(timer_started_at, ?),
+            ip_address = ?
+        WHERE user_id=? AND job_id IN (
+            SELECT id FROM jobs WHERE mat_no=?
+        ) AND status IN ('allocated', 'shown', 'started')
+    """, (now_str, now_str, str(now_epoch), ip_address, user["id"], row["mat_no"]))
     con.commit()
     flash(f"Job opened with IP/Station '{ip_address}' and 45-minute timer started!", "success")
     return redirect(url_for("dashboard"))
@@ -2203,13 +2228,56 @@ def admin_approve_all_users():
 @admin_required
 def toggle_user(uid):
     con = get_db()
-    con.execute("""
-        UPDATE users SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
-        WHERE id=? AND role='user'
-    """, (uid,))
+    u = con.execute("SELECT * FROM users WHERE id=? AND role='user'", (uid,)).fetchone()
+    if not u:
+        abort(404)
+
+    new_active = 0 if u["active"] else 1
+    con.execute("UPDATE users SET active=? WHERE id=?", (new_active, uid))
     con.commit()
-    audit(current_user()["id"], "TOGGLE_USER", f"User ID: {uid}")
-    flash("User account status updated.", "info")
+
+    action_label = "suspended" if new_active == 0 else "reactivated"
+    audit(current_user()["id"], "TOGGLE_USER_ACTIVE", f"User '{u['username']}' (ID: {uid}) account set to {action_label}.")
+    flash(f"User '{u['username']}' account {action_label} successfully.", "warning" if new_active == 0 else "success")
+    return redirect(url_for("admin_users"))
+
+
+@app.route("/admin/user/<int:uid>/delete", methods=["POST"])
+@login_required
+@admin_required
+def admin_delete_user(uid):
+    con = get_db()
+    admin = current_user()
+    u = con.execute("SELECT * FROM users WHERE id=? AND role='user'", (uid,)).fetchone()
+    if not u:
+        abort(404)
+
+    try:
+        con.execute("BEGIN IMMEDIATE")
+
+        # Release any active unsubmitted jobs for this user back to available pool
+        con.execute("""
+            UPDATE jobs SET status='available'
+            WHERE id IN (
+                SELECT job_id FROM allocations
+                WHERE user_id=? AND status IN ('allocated', 'shown', 'started')
+            )
+        """, (uid,))
+
+        # Delete user reports and allocations
+        con.execute("DELETE FROM reports WHERE user_id=?", (uid,))
+        con.execute("DELETE FROM allocations WHERE user_id=?", (uid,))
+
+        # Delete user account
+        con.execute("DELETE FROM users WHERE id=? AND role='user'", (uid,))
+        con.commit()
+
+        audit(admin["id"], "DELETE_USER", f"Admin deleted user '{u['username']}' (ID: {uid}) and released active jobs back to pool.")
+        flash(f"User account '{u['username']}' deleted permanently and active jobs released back to unallocated pool.", "danger")
+    except Exception as e:
+        con.rollback()
+        flash(f"Error deleting user account: {e}", "danger")
+
     return redirect(url_for("admin_users"))
 
 
