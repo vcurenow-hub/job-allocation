@@ -1,4 +1,4 @@
-# 🎓  Job Allocation & Examination Marking Portal
+# 🎓 National Open University Job Allocation & Examination Marking Portal
 
 A robust, intelligent Flask web application designed for managing examination paper marking jobs, automated AI data parsing/OCR correction, multi-session time routing (8 AM, 11 AM, 2 PM), live allocation tracking, 1-hour countdown timers, and admin user management.
 
