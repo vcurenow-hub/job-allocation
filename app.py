@@ -1601,7 +1601,15 @@ def show_allocation(allocation_id):
     con = get_db()
     row = get_owned_allocation(con, allocation_id, user["id"])
 
-    if row["status"] not in ("allocated", "shown", "started"):
+    # Check if there are ANY active allocations for this student (mat_no) under this user
+    active_alloc = con.execute("""
+        SELECT a.id FROM allocations a
+        JOIN jobs j ON j.id = a.job_id
+        WHERE a.user_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
+        LIMIT 1
+    """, (user["id"], row["mat_no"])).fetchone()
+
+    if not active_alloc and row["status"] not in ("allocated", "shown", "started"):
         flash("This job cannot be opened in its current state.", "warning")
         return redirect(url_for("dashboard"))
 
@@ -1793,80 +1801,61 @@ def report_allocation(allocation_id):
 
     reason = request.form.get("reason", "").strip()
     explanation = request.form.get("explanation", "").strip()
-    target_course = request.form.get("target_course", "all").strip()
 
     if reason not in REPORT_REASONS or not explanation:
         flash("Please choose a valid report reason and provide an explanation.", "danger")
         return redirect(url_for("dashboard"))
 
-    if target_course != "all":
-        target_allocs = con.execute("""
-            SELECT a.id AS alloc_id, a.job_id, j.course_code, j.mat_no, j.session_id
-            FROM allocations a JOIN jobs j ON j.id = a.job_id
-            WHERE a.user_id = ? AND j.session_id = ? AND j.mat_no = ? AND j.course_code = ? AND a.status IN ('allocated', 'shown', 'started')
-        """, (user["id"], row["session_id"], row["mat_no"], target_course)).fetchall()
-    else:
-        target_allocs = con.execute("""
-            SELECT a.id AS alloc_id, a.job_id, j.course_code, j.mat_no, j.session_id
-            FROM allocations a JOIN jobs j ON j.id = a.job_id
-            WHERE a.user_id = ? AND j.session_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
-        """, (user["id"], row["session_id"], row["mat_no"])).fetchall()
-
-    if not target_allocs:
-        target_allocs = [{"alloc_id": allocation_id, "job_id": row["job_id"], "course_code": row["course_code"], "mat_no": row["mat_no"], "session_id": row["session_id"]}]
-
     try:
         con.execute("BEGIN IMMEDIATE")
-        reported_courses = []
 
-        for ta in target_allocs:
-            curr_alloc_id = ta["alloc_id"]
-            curr_job_id = ta["job_id"]
-            curr_course = ta["course_code"]
+        curr_alloc_id = row["id"]
+        curr_job_id = row["job_id"]
+        curr_course = row["course_code"]
 
-            con.execute("""
-                INSERT INTO reports(
-                    allocation_id,job_id,user_id,reason,explanation,created_at
-                ) VALUES(?,?,?,?,?,?)
-            """, (
-                curr_alloc_id, curr_job_id, user["id"],
-                reason, explanation, now()
-            ))
-            report_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+        con.execute("""
+            INSERT INTO reports(
+                allocation_id,job_id,user_id,reason,explanation,created_at
+            ) VALUES(?,?,?,?,?,?)
+        """, (
+            curr_alloc_id, curr_job_id, user["id"],
+            reason, explanation, now()
+        ))
+        report_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
 
-            if reason == "System malfunctioning":
-                con.execute("UPDATE jobs SET status='available' WHERE id=?", (curr_job_id,))
-                con.execute("UPDATE allocations SET status='paused', finished_at=? WHERE id=?", (now(), curr_alloc_id))
-                message = (
-                    f"SYSTEM MALFUNCTION report #{report_id}: "
-                    f"{user['username']} | {ta['mat_no']} | "
-                    f"{curr_course} | {explanation}. "
-                    "Affected job released for reassignment."
-                )
-            else:
-                con.execute("UPDATE jobs SET status='review' WHERE id=?", (curr_job_id,))
-                con.execute("UPDATE allocations SET status='reported', finished_at=? WHERE id=?", (now(), curr_alloc_id))
+        if reason == "System malfunctioning":
+            con.execute("UPDATE jobs SET status='available' WHERE id=?", (curr_job_id,))
+            con.execute("UPDATE allocations SET status='paused', finished_at=? WHERE id=?", (now(), curr_alloc_id))
+            message = (
+                f"SYSTEM MALFUNCTION report #{report_id}: "
+                f"{user['username']} | {row['mat_no']} | "
+                f"{curr_course} | {explanation}. "
+                "Affected job released for reassignment."
+            )
+        else:
+            con.execute("UPDATE jobs SET status='review' WHERE id=?", (curr_job_id,))
+            con.execute("UPDATE allocations SET status='reported', finished_at=? WHERE id=?", (now(), curr_alloc_id))
+            message = f"Report #{report_id}: {user['username']} reported {row['mat_no']} / {curr_course} ({reason})."
 
-                other_active_courses = con.execute("""
-                    SELECT COUNT(*) AS n FROM allocations a
-                    JOIN jobs j ON j.id = a.job_id
-                    WHERE a.user_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
-                      AND a.id != ?
-                """, (user["id"], ta["mat_no"], curr_alloc_id)).fetchone()["n"]
+        con.execute("INSERT INTO notifications(message,created_at) VALUES(?,?)", (message, now()))
 
-                replacement_id = None
-                if other_active_courses == 0:
-                    try:
-                        allocate_jobs_mixed_sessions(con, user["id"], 1, manual=False)
-                    except ValueError:
-                        pass
+        # Check if student (mat_no) has other active courses remaining on this user's workstation
+        other_active_courses = con.execute("""
+            SELECT COUNT(*) AS n FROM allocations a
+            JOIN jobs j ON j.id = a.job_id
+            WHERE a.user_id = ? AND j.mat_no = ? AND a.status IN ('allocated', 'shown', 'started')
+              AND a.id != ?
+        """, (user["id"], row["mat_no"], curr_alloc_id)).fetchone()["n"]
 
-                message = f"Report #{report_id}: {user['username']} reported {ta['mat_no']} / {curr_course} ({reason})."
-                con.execute("INSERT INTO notifications(message,created_at) VALUES(?,?)", (message, now()))
-                reported_courses.append(curr_course)
+        if other_active_courses == 0:
+            # ONLY trigger replacement if ALL courses for this student are decided on!
+            try:
+                allocate_jobs_mixed_sessions(con, user["id"], 1, manual=False)
+            except ValueError:
+                pass
 
         con.commit()
-        flash(f"Report submitted for course(s): {', '.join(reported_courses)}. Sent to administrator.", "success")
+        flash(f"Report submitted for course {curr_course}. Sent to administrator.", "success")
     except Exception as e:
         con.rollback()
         flash(f"Error submitting report: {e}", "danger")
@@ -2945,11 +2934,11 @@ def admin_release_allocation(allocation_id):
 
     try:
         con.execute("BEGIN IMMEDIATE")
-        con.execute("UPDATE allocations SET status='reported' WHERE job_id=? AND status IN ('allocated', 'shown', 'started')", (job_id,))
+        con.execute("DELETE FROM allocations WHERE job_id=?", (job_id,))
         con.execute("UPDATE jobs SET status='available' WHERE id=?", (job_id,))
         con.commit()
         audit(current_user()["id"], "RELEASE_JOB", f"Released job #{job_id} ({alloc['mat_no']} / {alloc['course_code']}) back to unallocated pool.")
-        flash("Job released back to unallocated pool awaiting allocation.", "success")
+        flash(f"Job #{job_id} ({alloc['mat_no']} / {alloc['course_code']}) released back to unallocated pool awaiting allocation.", "success")
     except Exception as e:
         con.rollback()
         flash(f"Error releasing job: {e}", "danger")
